@@ -8,6 +8,11 @@ import 'src/datasource/data_model.dart';
 import 'src/widgets/navigation/main_navigation_bar.dart';
 import 'src/widgets/navigation/main_navigation_rail.dart';
 import 'src/funcs/initial.dart';
+import 'src/funcs/theme.dart' show ThemeManager;
+import 'src/lan/config.dart';
+import 'src/lan/game_page.dart';
+import 'src/lan/game_connection.dart';
+import 'src/repo/game_item_translation.dart';
 import 'src/widgets/hangar/hangar_page.dart';
 import 'src/widgets/user_info/user_page.dart';
 import 'src/widgets/shop/shop_page.dart';
@@ -19,7 +24,6 @@ import 'package:toastification/toastification.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:refuge_next/src/funcs/tray_manager_service.dart';
 import 'package:refuge_next/src/funcs/launch_at_startup_service.dart';
-import 'package:refuge_next/src/datasource/config_storage.dart';
 import 'package:windows_single_instance/windows_single_instance.dart';
 import 'src/datasource/ai_chat_model.dart';
 import 'src/repo/ai_chat.dart';
@@ -29,6 +33,25 @@ import 'src/widgets/webview/desktop_browser_app.dart';
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Standalone test instrument, independent of the main window and account.
+  if (lanTest && Platform.isWindows && args.contains('--telemetry')) {
+    await windowManager.ensureInitialized();
+    await initThemeManager();
+    await GameItemTranslationRepo().load();
+    await windowManager.waitUntilReadyToShow(
+      const WindowOptions(size: Size(480, 820), center: true, title: '避难所 · 飞行仪表'),
+      () => windowManager.show(),
+    );
+    GameConnectionService.instance.start();
+    runApp(ListenableBuilder(
+      listenable: ThemeManager(),
+      builder: (context, _) => MaterialApp(
+        theme: ThemeManager.getTheme(context),
+        home: const GamePage(standalone: true),
+      ),
+    ));
+    return;
+  }
   if (await runDesktopBrowserWindow()) return;
 
   // Windows平台：确保单实例运行
@@ -36,7 +59,7 @@ void main(List<String> args) async {
   if (Platform.isWindows) {
     await WindowsSingleInstance.ensureSingleInstance(
       args,
-      "refuge_next_single_instance",
+      lanTest ? "refuge_next_lan_test" : "refuge_next_single_instance",
       onSecondWindow: (args) async {
         // 当检测到第二个实例启动时，显示第一个实例的窗口
         try {
@@ -67,7 +90,7 @@ void main(List<String> args) async {
     await windowManager.ensureInitialized();
 
     // 初始化开机自启动服务
-    await LaunchAtStartupService().initialize();
+    if (!lanTest) await LaunchAtStartupService().initialize();
 
     // 检查是否是通过开机自启动启动的
     final isAutoStarted = args.contains('--autostart');
@@ -79,7 +102,7 @@ void main(List<String> args) async {
       backgroundColor: Platform.isMacOS ? null : Colors.transparent,
       skipTaskbar: false,
       titleBarStyle: TitleBarStyle.normal,
-      title: '星河避难所',
+      title: appTitle,
     );
 
     windowManager.waitUntilReadyToShow(windowOptions, () async {
@@ -99,7 +122,13 @@ void main(List<String> args) async {
     });
 
     // 初始化系统托盘
-    await TrayManagerService().initialize();
+    if (gameDashboard && Platform.isWindows) {
+      final game = GameConnectionService.instance;
+      await game.restore();
+      await TrayManagerService().initialize(game: game, openGame: openGameFromTray);
+    } else {
+      await TrayManagerService().initialize();
+    }
   }
 
   if (Platform.isMacOS) {
@@ -125,7 +154,7 @@ void main(List<String> args) async {
   ));
 
   // runApp(RefugeApp());
-  await startup();
+  if (!lanTest) await startup();
 }
 
 
@@ -136,7 +165,8 @@ class RefugeApp extends StatelessWidget {
         builder: (context, dataModel, _) {
       return ToastificationWrapper(
         child: MaterialApp(
-          title: '星河避难所',
+          navigatorKey: GameConnectionService.supported ? gameNavigatorKey : null,
+          title: appTitle,
           theme: dataModel.getTheme(context),
           // theme: FlexColorScheme.light(scheme: FlexScheme.aquaBlue).toTheme,
           home: LoaderOverlay(
@@ -165,6 +195,7 @@ class _MyHomePageState extends State<MyHomePage> with WindowListener {
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (lanTest) return;
       final hasUpdate = await checkForAppUpdate(context);
       if (mounted && !hasUpdate && (ModalRoute.of(context)?.isCurrent ?? true)) {
         await showStarDialog(context);

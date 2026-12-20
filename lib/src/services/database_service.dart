@@ -1,3 +1,4 @@
+import '../lan/config.dart';
 import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -25,7 +26,7 @@ class DatabaseService {
 
     // 获取数据库路径
     final documentsDirectory = await getApplicationDocumentsDirectory();
-    final dbPath = join(documentsDirectory.path, 'refuge_next', 'game_logs.db');
+    final dbPath = join(documentsDirectory.path, desktopDataFolder, 'game_logs.db');
 
     // 确保目录存在
     final dbDirectory = Directory(dirname(dbPath));

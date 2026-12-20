@@ -1,4 +1,8 @@
+import 'dart:io' show Platform;
+import '../../lan/game_page.dart';
 import 'package:flutter/foundation.dart';
+import '../../lan/flight_page.dart';
+import '../../lan/lan_page.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:refuge_next/src/datasource/data_model.dart';
@@ -17,6 +21,14 @@ import 'package:refuge_next/src/widgets/user_info/referral_list_modal.dart';
 
 class FeatureSelectionPage extends StatelessWidget {
   final List<FeatureItem> features = [
+    if (showGameConnection)
+      FeatureItem(icon: Icons.sports_esports_outlined, title: '游戏连接', onTap: openLanPage),
+    if (lanTest && Platform.isWindows)
+      FeatureItem(icon: Icons.link, title: '连接游戏', onTap: openGamePage),
+    if (lanTest)
+      FeatureItem(icon: Icons.monitor_heart_outlined, title: '飞行仪表', onTap: openFlightPage),
+    if (lanTest)
+      FeatureItem(icon: Icons.devices_rounded, title: Platform.isAndroid?'连接电脑':'局域网互联', onTap: openLanPage),
     FeatureItem(icon: Icons.trending_up_outlined, title: '众筹查询', onTap: (context) {
       Navigator.push(
         context,
@@ -37,7 +49,7 @@ class FeatureSelectionPage extends StatelessWidget {
       );
     }),
     FeatureItem(icon: Icons.card_giftcard_outlined, title: '礼物兑换', onTap: (context) async {
-      final selectedOptions = await ModalSheetUtil.showUseCaseSelector(context);
+      await ModalSheetUtil.showUseCaseSelector(context);
     }),
     FeatureItem(icon: Icons.rocket_launch_outlined, title: '舰船一览', onTap: (context) {
       Navigator.push(
@@ -159,7 +171,7 @@ class FeatureTile extends StatelessWidget {
       ),
       child: ListTile(
         leading: Icon(feature.icon, color: Theme.of(context).primaryColor),
-        title: Text(
+        title: lanTest && feature.onTap == openGamePage ? const GameConnectionLabel() : Text(
           feature.title,
           style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),

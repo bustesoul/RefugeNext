@@ -1,3 +1,4 @@
+import '../lan/config.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
@@ -19,7 +20,7 @@ class StoragePath {
     // 判断是否为桌面平台
     if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
       // 桌面平台：使用 refuge_next 子目录
-      final appDataPath = path.join(documentsDirectory.path, 'refuge_next');
+      final appDataPath = path.join(documentsDirectory.path, desktopDataFolder);
       final appDataDirectory = Directory(appDataPath);
 
       // 确保目录存在

@@ -3,6 +3,9 @@
 #include <optional>
 #include <flutter/standard_method_codec.h>
 
+#ifdef REFUGE_GAME_DASHBOARD
+#include "game_process.h"
+#endif
 #include "flutter/generated_plugin_registrant.h"
 #include "desktop_multi_window/desktop_multi_window_plugin.h"
 
@@ -40,6 +43,12 @@ bool FlutterWindow::OnCreate() {
     result->Success();
     PostMessageW(GetHandle(), WM_APP + 321, 0, 0);
   });
+#ifdef REFUGE_GAME_DASHBOARD
+  game_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "vip.kirakira.refuge_next/game",
+      &flutter::StandardMethodCodec::GetInstance());
+  game_channel_->SetMethodCallHandler(InspectGame);
+#endif
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -55,6 +64,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+#ifdef REFUGE_GAME_DASHBOARD
+  game_channel_.reset();
+#endif
   update_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

@@ -1,3 +1,5 @@
+import '../lan/config.dart';
+import '../utils/storage_path.dart';
 import 'package:refuge_next/src/datasource/models/cirno/property.dart';
 import 'package:refuge_next/src/funcs/zip_downloader.dart';
 import 'package:refuge_next/src/repo/hangar_log.dart';
@@ -27,7 +29,9 @@ Future<void> mustStartup() async {
 
   await initializeDateFormatting('en_US', null);
   await initializeDateFormatting('zh_CN', null);
-  String storageLocation = (await getApplicationDocumentsDirectory()).path;
+  final storageLocation = lanTest
+      ? await StoragePath.getAppDataPath()
+      : (await getApplicationDocumentsDirectory()).path;
   await FastCachedImageConfig.init(subDir: storageLocation, clearCacheAfter: const Duration(days: 15));
 
   await GameItemTranslationRepo().load();

@@ -14,6 +14,8 @@ class GameItemTranslationRepo extends ChangeNotifier {
 
   /// 全小写 key → 中文名。
   final Map<String, String> _index = {};
+  final Map<String, String> _weaponNames = {};
+  static final _instanceSuffix = RegExp(r'_\d+$');
   bool _loaded = false;
   Future<void>? _loading;
 
@@ -43,10 +45,32 @@ class GameItemTranslationRepo extends ChangeNotifier {
 
   /// 查表(大小写不敏感):先剥掉末尾 `_SCItem`(组件 class_name 常带,资产键不含),
   /// 再用 `item_Name{name}` 与 `item_Name_{name}` 两种前缀都试;未命中回退英文原名 [itemName]。
-  String getSync(String itemName) {
+  String getSync(String itemName) => _lookup(itemName) ?? itemName;
+
+  String? _lookup(String itemName) {
     var n = itemName.toLowerCase();
     if (n.endsWith('_scitem')) n = n.substring(0, n.length - 7);
-    return _index['item_name$n'] ?? _index['item_name_$n'] ?? itemName;
+    return _index['item_name$n'] ?? _index['item_name_$n'];
+  }
+
+  /// 遥测可能在武器类名后追加实例编号。先查完整名称，避免误删型号。
+  String getWeaponName(String raw) {
+    if (!_loaded || raw.isEmpty) return raw;
+    final cached = _weaponNames[raw];
+    if (cached != null) return cached;
+
+    var name = _lookup(raw);
+    if (name == null) {
+      final suffix = _instanceSuffix.firstMatch(raw);
+      if (suffix != null) name = _lookup(raw.substring(0, suffix.start));
+    }
+    // 长时间运行时只缓存最近加入的 128 个实例，包括未收录的武器。
+    if (_weaponNames.length >= 128) {
+      _weaponNames.remove(_weaponNames.keys.first);
+    }
+    final displayName = name ?? raw;
+    _weaponNames[raw] = displayName;
+    return displayName;
   }
 
   /// 商品/材料名翻译(资产键 `items_commodities_<lower_snake>`)。

@@ -101,6 +101,13 @@ dependencies:
     path: packages/starcitizen_wiki_api
   flutter_vector_icons: ^2.0.0
   fl_chart: ^1.2.0
+  basic_utils: 5.7.0
+  flutter_secure_storage: ^9.2.4
+  grpc: ^5.2.1
+  http2: ^3.2.1
+  xml: ^6.6.1
+  fixnum: ^1.1.1
+  protobuf: ^6.0.0
 
 
 dev_dependencies:

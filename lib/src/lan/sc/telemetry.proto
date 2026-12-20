@@ -1,0 +1,447 @@
+// Derived from cig-oss/starcitizen-sdk sc-5.0.4, api.proto and types.proto.
+// Local flight instruments and system controls. Unused fields and frames
+// omitted. Modes and deployments use wire integers. See LICENSE.
+syntax = "proto3";
+package sc.game.telemetry.v1;
+
+service GameTelemetryService {
+  rpc TriggerGameAction(TriggerGameActionRequest) returns (TriggerGameActionResponse);
+  rpc ListTriggerableActions(ListTriggerableActionsRequest) returns (ListTriggerableActionsResponse);
+  rpc TelemetryStream(TelemetryStreamRequest) returns (stream TelemetryStreamResponse);
+}
+message TriggerGameActionRequest {
+  // Stable engine action id
+  string action_name = 1;
+  // Press now and release after this many real-time milliseconds (clamped to 10s), e.g. a charged v_invoke_ping.
+  // Only valid for actions listed as holdable; omit or 0 for a normal tap.
+  // The hold is dropped without a release if the action becomes unavailable (e.g. the player leaves the seat).
+  optional uint32 hold_ms = 2;
+}
+
+enum TriggerGameActionStatus {
+  TRIGGER_GAME_ACTION_STATUS_UNSPECIFIED  = 0;
+  TRIGGER_GAME_ACTION_STATUS_OK       = 1;
+  TRIGGER_GAME_ACTION_STATUS_UNKNOWN_ACTION = 2;
+  TRIGGER_GAME_ACTION_STATUS_MAP_INACTIVE   = 3;
+  // Triggered too recently, or a hold of this action is still pending
+  TRIGGER_GAME_ACTION_STATUS_RATE_LIMITED   = 4;
+  TRIGGER_GAME_ACTION_STATUS_FAILED     = 5;
+  // hold_ms was set for an action that is not holdable
+  TRIGGER_GAME_ACTION_STATUS_HOLD_NOT_ALLOWED = 6;
+  // The game is currently blocking this action (e.g. cutscene, menu, pilot incapacitated)
+  TRIGGER_GAME_ACTION_STATUS_FILTERED = 7;
+}
+
+message TriggerGameActionResponse {
+  TriggerGameActionStatus status = 1;
+  string message = 2;
+}
+
+message ListTriggerableActionsRequest {}
+
+message TriggerableAction {
+  string action_name = 1;
+  string category = 2;
+  // Whether TriggerGameActionRequest.hold_ms may be used with this action
+  bool holdable = 3;
+}
+
+message ListTriggerableActionsResponse {
+  repeated TriggerableAction actions = 1;
+}
+
+message FrameHeader {
+  uint64 sequence = 1;
+  int64 game_time_unix_ms = 2;
+}
+message TelemetryStreamRequest {}
+message TelemetryStreamResponse {
+  FrameHeader header = 1;
+  VehicleFrame vehicle = 3;
+  WeaponsFrame weapons = 4;
+  EventsFrame events = 5;
+  ActorFrame actor = 6;
+  TurretFrame turret = 8;
+  GameFrame game = 9;
+}
+message VehicleFrame { VehicleState state = 2; }
+message VehicleState {
+  string name = 1;
+  string class_name = 2;
+  bool lights_enabled = 5;
+  optional VehicleDoorState doors = 6;
+  optional VehicleAnnunciator annunciators = 7;
+  VehicleFlight flight = 8;
+  optional VehiclePowerState power = 9;
+  VehicleShields shields = 10;
+  optional float health = 11;
+  VehicleMasterModeState master_mode = 12;
+  optional VehicleQuantumTravel quantum_travel = 13;
+}
+message VehicleDoorState {
+  enum DoorOpenState {
+    DOOR_OPEN_STATE_UNSPECIFIED = 0;
+    DOOR_OPEN_STATE_OPENED = 1;
+    DOOR_OPEN_STATE_CLOSED = 2;
+  }
+  enum DoorLockState {
+    DOOR_LOCK_STATE_UNSPECIFIED = 0;
+    DOOR_LOCK_STATE_UNLOCKED = 1;
+    DOOR_LOCK_STATE_LOCKED = 2;
+  }
+  DoorOpenState open_state = 1;
+  DoorLockState lock_state = 2;
+}
+message VehiclePowerState {
+  bool powerplants = 1;
+  bool engines = 2;
+  bool weapons = 3;
+  bool coolers = 4;
+  bool life_support = 5;
+  bool gravity_generators = 6;
+  bool sensors = 7;
+  bool shield_generators = 8;
+  bool shield_emitters = 9;
+}
+message VehicleMasterModeState {
+  int32 mode = 1;
+  bool spooled = 2;
+}
+message VehicleFlight {
+  VehicleFlightState state = 1;
+  VehicleFlightSettings settings = 2;
+  VehicleFlightInstruments instruments = 3;
+}
+message VehicleFlightState {
+  bool is_landed = 1;
+  optional int32 gear = 2;
+  optional int32 vtol = 3;
+  optional int32 transformation = 4;
+}
+message VehicleFlightSettings {
+  Availability ifcs_coupled = 1;
+  Availability ifcs_esp = 2;
+  Availability ifcs_gravity_compensation = 3;
+  Availability ifcs_g_safe = 4;
+  Availability ifcs_cruise_mode = 5;
+  bool ifcs_spacebreak_enables_boost = 6;
+  Availability ifcs_speed_limiter = 7;
+  Availability ifcs_proximity_assist = 8;
+  Availability ifcs_proximity_assist_landing = 9;
+  Availability ifcs_stability = 10;
+  Availability ifcs_core = 11;
+  bool advanced_hud_enabled_scm = 12;
+  bool advanced_hud_enabled_nav = 13;
+  bool advanced_hud_labels = 14;
+  bool course_prediction = 15;
+  Availability ifcs_wind_compensation = 16;
+  bool ifcs_g_safe_disabled_by_boost = 17;
+  Availability ifcs_command_behaviour = 18;
+  bool flight_light_amplification = 19;
+}
+message Availability {
+  bool enabled = 1;
+  bool active = 2;
+}
+message VehicleFlightInstruments {
+  float speed = 1;
+  float hydrogen_fuel = 2;
+  optional float quantum_fuel = 3;
+  Gauge g_meter = 4;
+  VehicleThrusterBoost boost = 5;
+  optional float altitude = 6;
+  float radar_altitude = 7;
+  float vertical_speed_indicator = 8;
+  float atmospheric_density = 9;
+}
+message VehicleThrusterBoost {
+  bool engaged = 1;
+  float output = 2;
+  float reserves = 3;
+  bool critical = 4;
+}
+message Gauge {
+  float current = 1;
+  float max = 2;
+}
+message VehicleShields {
+  float level = 1;
+  repeated float faces = 2;
+}
+
+enum QuantumTravelState {
+  QUANTUM_TRAVEL_STATE_UNSPECIFIED = 0;
+  // Drive is powered off
+  QUANTUM_TRAVEL_STATE_OFF = 1;
+  // Drive is ready, no travel in progress
+  QUANTUM_TRAVEL_STATE_IDLE = 2;
+  // Spooling and calibrating toward a target
+  QUANTUM_TRAVEL_STATE_ALIGNING = 3;
+  // Travel in progress, from ramp-up to arrival
+  QUANTUM_TRAVEL_STATE_TRAVELING = 4;
+  // Drive is cooling down after a travel
+  QUANTUM_TRAVEL_STATE_COOLDOWN = 5;
+}
+
+message LocationName {
+  // Stable, non-localized record name
+  string id = 1;
+  // Localized UTF-8 name, as the player sees it
+  string display_name = 2;
+}
+
+message VehicleQuantumTravel {
+  QuantumTravelState state = 1;
+  // Spool progress (0.0-1.0)
+  float spool_ratio = 2;
+  // Calibration progress toward the target (0.0-1.0)
+  float calibration_ratio = 3;
+  // Travel target, only set while aligning or traveling to a visible named location
+  optional LocationName destination = 4;
+  // Seconds until the planned arrival, only set while traveling. Clears early if the travel ends early.
+  optional float eta_seconds = 5;
+  // Distance left along the travel path to the planned arrival, in meters. Same rules as eta_seconds.
+  optional double remaining_distance_m = 6;
+}
+
+message GameEvent {
+  enum GameEventType {
+    GAME_EVENT_TYPE_UNSPECIFIED = 0;
+    // Player character spawned into the world
+    GAME_EVENT_TYPE_ACTOR_SPAWN = 1;
+    // Player character died
+    GAME_EVENT_TYPE_ACTOR_DEAD = 2;
+    // Player entered a seat (vehicle, turret, or other)
+    GAME_EVENT_TYPE_ACTOR_ENTER_SEAT = 3;
+    // Player left a seat
+    GAME_EVENT_TYPE_ACTOR_LEAVE_SEAT = 4;
+    // Player respawned after death
+    GAME_EVENT_TYPE_ACTOR_RESPAWN = 5;
+    // Player was incapacitated (downed but not yet dead)
+    GAME_EVENT_TYPE_ACTOR_DOWNED = 6;
+  }
+  GameEventType type = 1;
+}
+
+message EventsFrame {
+  repeated GameEvent events = 1;
+}
+
+message ActorLocation {
+  // Outermost first (system, planet, moon, then the local location). Empty while the location is unknown.
+  repeated LocationName hierarchy = 1;
+  // Law jurisdiction the player is in, as the HUD names it. Not set outside any jurisdiction.
+  optional LocationName jurisdiction = 2;
+  // True while the player is inside an armistice zone
+  bool armistice_zone = 3;
+}
+
+message ActorVitals {
+  // Overall health pool
+  Gauge health = 1;
+  // Blood oxygen saturation level
+  Gauge oxygen = 2;
+  // Hunger level (decreases over time, replenished by eating)
+  Gauge hunger = 3;
+  // Hydration level (decreases over time, replenished by drinking)
+  Gauge thirst = 4;
+  // Core body temperature in degrees Celsius
+  Gauge body_temperature = 5;
+  reserved 6;
+  // Heart rate in beats per minute
+  float heart_rate = 7;
+  // Local gravitational acceleration in G (1.0 = Earth standard gravity)
+  float gravity = 8;
+  // Atmospheric pressure surrounding the player in atmospheres
+  float pressure = 9;
+  // Drug intoxication level: 0 = sober, 1 = mildly intoxicated, 2 = intoxicated, 3 = overdosed
+  int32 intoxication_level = 10;
+}
+
+message ActorEnvironment {
+  // Apparent temperature outside the player's suit in degrees Celsius
+  float external_temperature = 1;
+  // Environmental radiation exposure rate at the player's position
+  float ambient_radiation_rate = 2;
+  // Whether the surrounding atmosphere is safe to breathe without a helmet
+  bool breathable_atmosphere = 3;
+}
+
+message ContractObjective {
+  // Localized objective text with its parameters filled in, without HUD markup (e.g. "Deliver 3/5 boxes to Area18")
+  string text = 1;
+}
+
+message ContractDetails {
+  // Contract definition id, stable across accepts of the same contract. Empty when the contract has none.
+  string contract_id = 1;
+  // Localized contract title, as the HUD shows it, without HUD markup
+  string title = 2;
+  // Localized name of the contract giver, without HUD markup. Empty when the contract has none.
+  string giver_name = 3;
+  // Top objective of the HUD list: a visible root, primary before optional, then lowest display priority. Not set while no active objective is visible.
+  optional ContractObjective current_objective = 4;
+  // Visible objectives that are completed
+  uint32 objectives_completed = 5;
+  // Visible objectives that are active or completed
+  uint32 objectives_total = 6;
+  // When the contract times out, in UTC milliseconds since the Unix epoch. Not set when the contract has no time limit.
+  optional int64 ends_at_unix_ms = 7;
+}
+
+message ActorContract {
+  // Changes whenever any value in details changes
+  uint32 revision = 1;
+  // Sent once per revision to each client, in the first frame of that revision or shortly after. Otherwise unset: keep the last details received.
+  optional ContractDetails details = 2;
+}
+
+message ActorState {
+  // Current movement mode (on foot, EVA, or seated)
+  int32 locomotion = 1;
+  // Crew role within a vehicle (only set when seated)
+  int32 crew_role = 2;
+  // Name of the seat the player occupies (only set when seated)
+  string seat_name = 3;
+  // United Earth Credits balance
+  int64 uec_balance = 4;
+  // Operator mode of the current seat (only set when seated)
+  optional int32 operator_mode = 5;
+  // Named location, cut at the first location hidden from the star map, and the law that applies there
+  optional ActorLocation location = 6;
+  // Tracked contract, only set while the player tracks one
+  optional ActorContract tracked_contract = 7;
+  // CrimeStat rating in the jurisdiction the player is in, as the HUD shows it. 0 when none.
+  uint32 crime_stat = 8;
+  // Player handle. Empty until the server sends it.
+  string player_name = 9;
+}
+
+message ActorFrame {
+  // Vital signs
+  ActorVitals vitals = 1;
+  // Situation and economy state
+  ActorState state = 2;
+  // Environmental conditions at the player's position
+  ActorEnvironment environment = 3;
+}
+
+message WeaponsFrame {
+  WeaponsSettings settings = 1;
+  uint32 preset_index = 2;
+  string preset_name = 3;
+  repeated WeaponState weapons = 4;
+  repeated Countermeasures countermeasures = 5;
+}
+message WeaponState {
+  string name = 1;
+  bool is_powered = 2;
+  bool ready_to_fire = 3;
+  bool contained_in_preset = 4;
+}
+message Countermeasures {
+  int32 type = 1;
+  uint32 amount = 2;
+}
+message VehicleAnnunciator {
+  int32 pwr = 1;
+  int32 wpn = 2;
+  int32 thr = 3;
+  int32 shld = 4;
+  int32 cool = 5;
+  int32 qdrv = 6;
+  int32 radr = 7;
+  int32 prox = 8;
+  int32 hit = 9;
+  int32 misl = 10;
+}
+
+message WeaponsSettings {
+  // Whether weapons use a fallback convergence distance when no target is locked
+  bool fallback_convergence_distance = 1;
+  // Magnified weapon UI overlay
+  bool magnified_ui = 2;
+  // Precision aiming indicator lines on the HUD
+  bool precision_lines = 3;
+  // Staggered fire — weapons in a group fire sequentially instead of simultaneously
+  bool staggered_fire = 4;
+  // Lag compensation pips — lead indicators account for target velocity
+  bool use_lag_pips = 5;
+  // Single pip — all weapons share one combined lead indicator
+  bool use_single_pips = 6;
+  // Fading pips — lead indicators fade based on hit probability
+  bool use_fading_pips = 7;
+  // Gimbals locked — weapon gimbals fixed forward, aiming follows ship nose
+  bool gimbals_locked = 8;
+}
+
+message TurretFrame {
+  // Night vision / light amplification mode on the turret canopy
+  bool light_amplification = 1;
+}
+
+message VideoMemory {
+  // Dedicated video memory in use, including memory demoted to system memory, in MiB
+  uint32 used_mb = 1;
+  // Video memory budget reported by the driver, in MiB
+  uint32 budget_mb = 2;
+}
+
+message NetworkStats {
+  // Round-trip time of the last ping, in milliseconds
+  float ping_ms = 1;
+  // Lost sent packets over the recent window, in percent
+  float packet_loss_percent = 2;
+  // Received data rate, in bits per second
+  uint32 bits_per_second_in = 3;
+  // Sent data rate, in bits per second
+  uint32 bits_per_second_out = 4;
+}
+
+message ServerPerformance {
+  // Mean server frames per second
+  float fps = 1;
+  // Shortest server frame time, in milliseconds
+  float min_frame_time_ms = 2;
+  // Longest server frame time, in milliseconds
+  float max_frame_time_ms = 3;
+  // Server frames that took longer than the maximum time step
+  uint32 hitch_count = 4;
+}
+
+message GameDebugInfo {
+  // Frames per second, from the averaged frame time
+  float fps = 1;
+  // Real frame time in milliseconds, averaged over recent frames
+  float frame_time_ms = 2;
+  // Main thread time without the wait for the GPU, in milliseconds, averaged since the last refresh
+  float main_thread_ms = 3;
+  // Render thread time in milliseconds, averaged since the last refresh
+  float render_thread_ms = 4;
+  // GPU frame time in milliseconds, averaged since the last refresh. Not set when the renderer reports none.
+  optional float gpu_ms = 5;
+  // Not set when the renderer reports no video memory statistics
+  optional VideoMemory vram = 6;
+  // Not set while not connected to a game server
+  optional NetworkStats network = 7;
+  // Not set until the game server has reported its statistics
+  optional ServerPerformance server = 8;
+  // In-game universe clock, in milliseconds since the Unix epoch
+  int64 universe_time_unix_ms = 9;
+  // Id of the shard the client is connected to. Not set while the client has no shard.
+  optional string shard_id = 10;
+  // Display name of that shard. Not set while the client has no shard name.
+  optional string shard_name = 11;
+}
+
+message GameFrame {
+  // Coarse game session state
+  int32 state = 1;
+  // True while the pause menu is open
+  bool menu_open = 2;
+  // Active game mode id name, for example "SC_Default" or "EA_Duel". Empty when unknown.
+  string game_mode = 3;
+  reserved 4;
+  // Present in every frame while server.game.telemetry.debug.displayinfo is on
+  optional GameDebugInfo debug = 5;
+}

@@ -29,7 +29,26 @@ if (flutterVersionName == null) {
     flutterVersionName = "1.0"
 }
 
+def dartDefines = (project.findProperty("dart-defines") ?: "").split(",").collect {
+    new String(it.decodeBase64(), "UTF-8")
+}
+def lanTest = dartDefines.contains("REFUGE_LAN_TEST=true")
+def gameDashboard = lanTest || dartDefines.contains("REFUGE_GAME_DASHBOARD=true")
+
+if (gameDashboard) {
+    def notices = tasks.register("prepareDashboardNotices", Sync) {
+        from("../../lib/src/lan/sc") {
+            include "LICENSE", "StarCitizen-SDK-NOTICE.txt"
+            rename "LICENSE", "StarCitizen-SDK-LICENSE.txt"
+        }
+        into layout.buildDirectory.dir("generated/dashboardNotices")
+    }
+    android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir("generated/dashboardNotices"))
+    tasks.named("preBuild").configure { dependsOn(notices) }
+}
+
 android {
+    sourceSets.main.java.srcDir(gameDashboard ? "src/lan/kotlin" : "src/normal/kotlin")
     namespace = "vip.kirakira.starcitizenlite"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
@@ -56,6 +75,8 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "vip.kirakira.starcitizenlite"
+        if (lanTest) applicationIdSuffix ".lan"
+        manifestPlaceholders.appLabel = lanTest ? "避难所·局域网测试" : "星河避难所"
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
         minSdk = flutter.minSdkVersion
@@ -78,6 +99,7 @@ android {
 }
 
 dependencies {
+    if (gameDashboard) implementation "com.journeyapps:zxing-android-embedded:4.3.0"
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
 }
 

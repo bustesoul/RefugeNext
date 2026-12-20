@@ -11,6 +11,7 @@ class MainActivity: FlutterFragmentActivity() {
     private val CHANNEL = "vip.kirakira.refuge_next/get_uuid"
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        registerLanBridge(this, flutterEngine)
         val updater = AppUpdateBridge(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
             "vip.kirakira.refuge_next/app_update").setMethodCallHandler(updater::handle)

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Flutter = 'flutter.bat', [string]$OutputDirectory = 'build/desktop-dist')
+param([string]$Flutter = 'flutter.bat', [string]$OutputDirectory = 'build/desktop-dist', [switch]$GameDashboard)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 Push-Location $repo
@@ -10,7 +10,9 @@ try {
   $previousPreference = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
-    & $Flutter build windows --release "--build-name=$name" "--build-number=$code"
+    $extra = @()
+    if ($GameDashboard) { $extra += '--dart-define=REFUGE_GAME_DASHBOARD=true' }
+    & $Flutter build windows --release @extra "--build-name=$name" "--build-number=$code"
     $buildExit = $LASTEXITCODE
   } finally { $ErrorActionPreference = $previousPreference }
   if ($buildExit -ne 0) { throw 'Windows build failed' }

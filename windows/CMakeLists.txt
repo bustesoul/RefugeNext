@@ -116,3 +116,18 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
 enable_testing()
 add_subdirectory("native")
 add_dependencies(${BINARY_NAME} refuge_updater)
+
+if(REFUGE_GAME_DASHBOARD)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../lib/src/lan/sc/StarCitizen-SDK-NOTICE.txt"
+          DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../lib/src/lan/sc/LICENSE"
+          DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" RENAME "StarCitizen-SDK-LICENSE.txt"
+          COMPONENT Runtime)
+else()
+  # Avoid carrying notices from a previous opt-in build into a normal bundle.
+  install(CODE "
+    file(REMOVE
+      \"${INSTALL_BUNDLE_DATA_DIR}/StarCitizen-SDK-LICENSE.txt\"
+      \"${INSTALL_BUNDLE_DATA_DIR}/StarCitizen-SDK-NOTICE.txt\")
+    " COMPONENT Runtime)
+endif()
