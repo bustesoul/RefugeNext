@@ -45,7 +45,7 @@ class QuantumReading {
 
   String get distance {
     final m = meters;
-    if (m == null) return '--';
+    if (m == null) return '—';
     final (scale, unit) = m >= 1e9
         ? (1e9, 'Gm')
         : m >= 1e6
@@ -58,14 +58,14 @@ class QuantumReading {
 
   String get countdown {
     final s = seconds;
-    if (s == null) return '--';
+    if (s == null) return '—';
     final hours = s >= 3600 ? '${_pad(s ~/ 3600)}:' : '';
     return '$hours${_pad(s ~/ 60 % 60)}:${_pad(s % 60)}';
   }
 
   String get arrivalTime {
     final at = arrival;
-    if (at == null) return '--';
+    if (at == null) return '—';
     return '${_pad(at.hour)}:${_pad(at.minute)}:${_pad(at.second)}';
   }
 }

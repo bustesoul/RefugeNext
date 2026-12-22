@@ -195,13 +195,13 @@ void main() {
     expect(controls.busy(C.coupled), isTrue);
     await render(true, false);
     expect(controls.busy(C.coupled), isFalse);
-    expect(find.byTooltip('已开启，当前未生效'), findsOneWidget);
+    expect(find.byTooltip('待生效'), findsOneWidget);
     await render(true, true);
-    expect(find.byTooltip('已开启，当前未生效'), findsNothing);
+    expect(find.byTooltip('待生效'), findsNothing);
     await tester.tap(coupled);
     await tester.pump();
     await render(false, true);
-    expect(find.byTooltip('已关闭，当前仍在生效'), findsOneWidget);
+    expect(find.byTooltip('仍在生效'), findsOneWidget);
     expect(calls, List.filled(2, 'v_ifcs_vector_decoupling_toggle'));
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -342,6 +342,53 @@ void main() {
     expect(received, hasLength(1));
   });
 
+  testWidgets('flight status sends one toggle and follows game confirmation',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final calls = <String>[];
+    const actions = {
+      '耦合': C.coupled,
+      '巡航': C.cruise,
+      '起落架': C.gear,
+      'VTOL': C.vtol,
+    };
+    controls.connect({for (final c in actions.values) c.command}, (id) async {
+      calls.add(id);
+      return ok;
+    });
+    final sim = FlightSimulation();
+    Future<void> render({bool stale = false}) async {
+      frame(sim.current.systems!);
+      await tester.pumpWidget(MaterialApp(
+          home: FlightPage(
+              live: GameFlight('Corsair', 'SCM', sim.current),
+              history: sim.history,
+              controls: controls,
+              stale: stale)));
+    }
+
+    await render();
+    for (final entry in actions.entries) {
+      final label = find.text(entry.key);
+      final control = entry.value;
+      final before = control.value(sim.current.systems!)!;
+      await tester.tap(label);
+      await tester.pump();
+      expect(controls.busy(control), isTrue);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.tap(label);
+      sim.setControl(control, !before);
+      await render();
+      expect(controls.busy(control), isFalse);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    }
+    expect(find.byTooltip('起落架 · 已展开'), findsOneWidget);
+    await render(stale: true);
+    await tester.tap(find.text('起落架'));
+    expect(calls, actions.values.map((c) => c.command));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
       'preview toggles locally and keeps its state through tab switches',
       (tester) async {
@@ -361,6 +408,12 @@ void main() {
     await tester.tap(find.text('飞行'));
     await tester.pump(const Duration(seconds: 1));
     expect(find.byTooltip('耦合 · 已关闭'), findsOneWidget);
+    await tester.tap(find.text('起落架'));
+    await tester.pump();
+    expect(find.byTooltip('起落架 · 已展开'), findsOneWidget);
+    await tester.tap(find.text('起落架'));
+    await tester.pump();
+    expect(find.byTooltip('起落架 · 已收起'), findsOneWidget);
     await tester.tap(find.text('系统'));
     await tester.pump();
     expect(find.text('8 / 9 已供电'), findsOneWidget);
@@ -389,7 +442,7 @@ void main() {
       final reply = controls.run(action);
       expect(controls.busy(action), true);
       await controls.run(action);
-      expect(await reply, contains('游戏已接收'));
+      expect(await reply, isNull);
       expect(controls.busy(action), false);
     }
     expect(
@@ -522,6 +575,7 @@ void main() {
     await open();
     await tester.tap(find.text('编辑'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('按选择顺序排列'), findsNothing);
     await tester.tap(find.widgetWithText(CheckboxListTile, '电源'));
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
@@ -532,7 +586,7 @@ void main() {
     await tester.tap(find.text('扫描 Ping'));
     await tester.pumpAndSettle();
     expect(calls, ['v_invoke_ping']);
-    expect(find.textContaining('已接收'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

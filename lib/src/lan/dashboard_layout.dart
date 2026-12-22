@@ -2,8 +2,12 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'flight_telemetry.dart' show Reading;
+import 'performance_telemetry.dart';
 import 'system_controls.dart';
 import 'tactical_telemetry.dart';
+
+export 'flight_telemetry.dart' show Reading;
 
 enum ComponentGroup {
   personal('个人', Icons.person_outline),
@@ -33,50 +37,42 @@ enum TileSize {
 }
 
 enum OverviewChart {
-  automatic('自动航速与高度'),
-  speed('航速'),
-  radar('离地高度'),
-  altitude('海拔高度'),
-  shield('护盾'),
-  travel('跃迁速度'),
-  fps('帧率 FPS'),
-  frame('帧时间'),
-  server('服务器 FPS'),
-  ping('延迟');
+  automatic(null),
+  speed(Reading.speed),
+  radar(Reading.radar),
+  altitude(Reading.altitude),
+  shield(Reading.shield),
+  travel(Reading.travelSpeed),
+  fps(Reading.fps),
+  frame(Reading.frame),
+  server(Reading.server),
+  ping(Reading.ping),
+  heart(Reading.heart),
+  health(Reading.health),
+  oxygen(Reading.oxygen),
+  food(Reading.food),
+  water(Reading.water),
+  height(Reading.height),
+  vertical(Reading.vertical),
+  g(Reading.g),
+  peak(Reading.peak),
+  density(Reading.density),
+  hull(Reading.hull),
+  hydrogen(Reading.hydrogen),
+  quantum(Reading.quantum),
+  calibration(Reading.calibration),
+  distance(Reading.distance),
+  decoys(Reading.decoys),
+  noise(Reading.noise),
+  recovery(Reading.recovery),
+  memory(Reading.memory);
 
-  const OverviewChart(this.label);
-  final String label;
-}
-
-enum Reading {
-  heart,
-  health,
-  oxygen,
-  food,
-  water,
-  speed,
-  height,
-  vertical,
-  g,
-  peak,
-  density,
-  shield,
-  hull,
-  hydrogen,
-  quantum,
-  destination,
-  calibration,
-  distance,
-  arrival,
-  travelSpeed,
-  decoys,
-  noise,
-  recovery,
-  fps,
-  frame,
-  server,
-  ping,
-  memory
+  const OverviewChart(this.reading);
+  final Reading? reading;
+  static final byReading = {
+    for (final c in values)
+      if (c.reading != null) c.reading!: c
+  };
 }
 
 enum OverviewCard {
@@ -98,7 +94,17 @@ enum OverviewCard {
   hull,
   assists,
   commands,
-  network
+  network,
+  session,
+  flightMain,
+  instruments,
+  jumpSpeed,
+  countermeasures,
+  performance,
+  rendering,
+  server,
+  performanceSummary,
+  assistGrid
 }
 
 /// The persisted key always resolves through this registry, never to a raw SDK action.
@@ -120,7 +126,10 @@ class ComponentSpec {
         Reading.ping => Icons.wifi_rounded,
         Reading.memory => Icons.memory,
         Reading.speed => Icons.speed,
-        Reading.height => Icons.terrain_outlined,
+        Reading.height ||
+        Reading.radar ||
+        Reading.altitude =>
+          Icons.terrain_outlined,
         Reading.vertical => Icons.swap_vert,
         Reading.g || Reading.peak => Icons.gps_fixed,
         Reading.density => Icons.air,
@@ -128,6 +137,10 @@ class ComponentSpec {
         _ => group.icon,
       };
   bool get chart => source is OverviewChart;
+  bool get hasRange =>
+      chart ||
+      source == OverviewCard.flightMain ||
+      source == OverviewCard.performance;
   bool get compact => source is Reading || group == ComponentGroup.control;
   List<TileSize> get sizes => compact
       ? TileSize.values
@@ -144,26 +157,36 @@ class ComponentSpec {
 }
 
 abstract final class DashboardWidgetRegistry {
-  static final List<ComponentSpec> entries = [
+  static final List<ComponentSpec> _cardsAndValues = [
     for (final (source, group, title, rows) in const [
       (OverviewCard.identity, ComponentGroup.personal, '角色信息', 2),
       (OverviewCard.vitals, ComponentGroup.personal, '个人状态', 2),
       (OverviewCard.environment, ComponentGroup.personal, '身体与环境', 3),
       (OverviewCard.mission, ComponentGroup.personal, '追踪任务', 2),
       (OverviewCard.events, ComponentGroup.personal, '最近事件', 2),
+      (OverviewCard.session, ComponentGroup.personal, '游戏会话', 2),
       (OverviewCard.status, ComponentGroup.flight, '飞行状态', 1),
+      (OverviewCard.flightMain, ComponentGroup.flight, '飞行主图', 3),
+      (OverviewCard.instruments, ComponentGroup.flight, '护盾与飞行参数', 2),
       (OverviewCard.boost, ComponentGroup.flight, '加力条', 1),
-      (OverviewCard.faces, ComponentGroup.ship, '四向护盾', 2),
-      (OverviewCard.resources, ComponentGroup.ship, '资源总览', 2),
-      (OverviewCard.travel, ComponentGroup.quantum, '量子航行', 3),
+      (OverviewCard.faces, ComponentGroup.flight, '四向护盾', 2),
+      (OverviewCard.resources, ComponentGroup.flight, '资源总览', 2),
+      (OverviewCard.travel, ComponentGroup.flight, '量子航行', 3),
+      (OverviewCard.jumpSpeed, ComponentGroup.flight, '跃迁速度', 2),
       (OverviewCard.signals, ComponentGroup.tactical, '战术监测', 2),
+      (OverviewCard.countermeasures, ComponentGroup.tactical, '对抗措施余量', 1),
       (OverviewCard.weapons, ComponentGroup.tactical, '舰载武器', 3),
       (OverviewCard.defense, ComponentGroup.tactical, '护盾变化与恢复', 3),
-      (OverviewCard.settings, ComponentGroup.systems, '武器设置', 3),
+      (OverviewCard.settings, ComponentGroup.tactical, '武器设置', 3),
       (OverviewCard.power, ComponentGroup.systems, '系统供电', 3),
       (OverviewCard.hull, ComponentGroup.systems, '舰体状态', 3),
       (OverviewCard.assists, ComponentGroup.systems, '飞行辅助', 5),
+      (OverviewCard.assistGrid, ComponentGroup.systems, '飞行辅助 · 精简', 3),
       (OverviewCard.commands, ComponentGroup.systems, '快捷操作', 2),
+      (OverviewCard.performance, ComponentGroup.performance, '性能主图', 4),
+      (OverviewCard.performanceSummary, ComponentGroup.performance, '性能读数', 1),
+      (OverviewCard.rendering, ComponentGroup.performance, '渲染耗时与显存', 2),
+      (OverviewCard.server, ComponentGroup.performance, '服务器性能', 2),
       (OverviewCard.network, ComponentGroup.performance, '网络连接', 2),
     ])
       ComponentSpec(source, group, title, rows: rows),
@@ -175,6 +198,8 @@ abstract final class DashboardWidgetRegistry {
       (Reading.water, ComponentGroup.personal, '水分'),
       (Reading.speed, ComponentGroup.flight, '航速'),
       (Reading.height, ComponentGroup.flight, '高度'),
+      (Reading.radar, ComponentGroup.flight, '离地高度'),
+      (Reading.altitude, ComponentGroup.flight, '海拔高度'),
       (Reading.vertical, ComponentGroup.flight, '垂直速度'),
       (Reading.g, ComponentGroup.flight, '过载'),
       (Reading.peak, ComponentGroup.flight, '峰值过载'),
@@ -198,8 +223,17 @@ abstract final class DashboardWidgetRegistry {
       (Reading.memory, ComponentGroup.performance, '显存占用'),
     ])
       ComponentSpec(source, group, title),
+  ];
+  static final values = {
+    for (final spec in _cardsAndValues)
+      if (spec.source is Reading) spec.source as Reading: spec
+  };
+  static final List<ComponentSpec> entries = [
+    ..._cardsAndValues,
     for (final chart in OverviewChart.values)
-      ComponentSpec(chart, ComponentGroup.chart, '${chart.label}曲线', rows: 3),
+      ComponentSpec(chart, ComponentGroup.chart,
+          '${values[chart.reading]?.label ?? "自动航速与高度"}曲线',
+          rows: 3),
     for (final item in QuickAction.values)
       ComponentSpec(item, ComponentGroup.control, item.label),
     for (final item in SystemControl.values)
@@ -224,26 +258,80 @@ abstract final class DashboardWidgetRegistry {
 }
 
 class DashboardTile {
-  DashboardTile(this.id, this.spec, {TileSize? size, this.seconds = 60})
-      : size = size ?? spec.sizes.first;
+  DashboardTile(this.id, this.spec,
+      {TileSize? size,
+      this.seconds = 60,
+      this.performanceMetric = PerformanceMetric.fps,
+      List<Reading> comparisons = const []})
+      : size = spec.sizes.contains(size) ? size! : spec.sizes.first,
+        comparisons = List.unmodifiable(comparisons) {
+    if (comparisons.isNotEmpty &&
+        (!spec.chart || primary == null || chartError(metrics) != null)) {
+      throw ArgumentError('Invalid chart comparison');
+    }
+  }
+
+  final List<Reading> comparisons;
+  Reading? get primary => switch (spec.source) {
+        Reading r => r,
+        OverviewChart c => c.reading,
+        _ => null,
+      };
+  List<Reading> get metrics => [if (primary != null) primary!, ...comparisons];
+  String get label => comparisons.isEmpty
+      ? spec.label
+      : metrics
+          .map((r) => DashboardWidgetRegistry.values[r]!.label)
+          .join(' · ');
+
+  static String? chartError(List<Reading> items) {
+    if (items.isEmpty) return '请选择指标';
+    if (items.length > 4) return '每张曲线卡最多 4 个指标';
+    if (items.toSet().length != items.length) return '指标不能重复';
+    if (items.any((r) => !OverviewChart.byReading.containsKey(r))) {
+      return '部分指标仅支持实时读数';
+    }
+    if (items.any((r) => r.unit != items.first.unit)) return '请选择单位相同的指标';
+    return null;
+  }
+
+  factory DashboardTile.plot(int id, List<Reading> items,
+      {TileSize? size, int seconds = 60}) {
+    final error = chartError(items);
+    if (error != null) throw ArgumentError(error);
+    final chart = OverviewChart.byReading[items.first]!;
+    return DashboardTile(id, DashboardWidgetRegistry.bySource[chart]!,
+        size: size, seconds: seconds, comparisons: items.sublist(1));
+  }
   final int id;
   final ComponentSpec spec;
   final TileSize size;
   final int seconds;
+  final PerformanceMetric performanceMetric;
   int get rows => spec.rows + (spec.chart && size == TileSize.large ? 1 : 0);
   static const ranges = [30, 60, 300];
 
   DashboardTile configure(
-          {TileSize? size, OverviewChart? chart, int? seconds}) =>
+          {TileSize? size,
+          OverviewChart? chart,
+          int? seconds,
+          PerformanceMetric? performanceMetric}) =>
       DashboardTile(
           id, chart == null ? spec : DashboardWidgetRegistry.bySource[chart]!,
-          size: size ?? this.size, seconds: seconds ?? this.seconds);
+          size: size ?? this.size,
+          seconds: seconds ?? this.seconds,
+          performanceMetric: performanceMetric ?? this.performanceMetric,
+          comparisons: chart == null ? comparisons : const []);
 
   Map<String, Object> toJson() => {
         'id': id,
         'type': spec.key,
         'size': size.name,
-        if (spec.chart) 'seconds': seconds
+        if (spec.hasRange) 'seconds': seconds,
+        if (spec.source == OverviewCard.performance)
+          'metric': performanceMetric.name,
+        if (comparisons.isNotEmpty)
+          'compare': comparisons.map((r) => r.name).toList(),
       };
 }
 
@@ -251,18 +339,18 @@ class DashboardLayout {
   DashboardLayout(Iterable<DashboardTile> tiles)
       : tiles = List.unmodifiable(tiles);
   final List<DashboardTile> tiles;
+  int get nextId =>
+      tiles.fold(0, (next, tile) => tile.id >= next ? tile.id + 1 : next);
   static const storageKey = 'refuge.dashboard.layout.v1';
   static final defaults = DashboardLayout([
-    for (final (i, item) in <Enum>[
-      OverviewChart.automatic,
-      Reading.shield,
-      Reading.hull,
-      Reading.hydrogen,
-      Reading.quantum,
-      Reading.fps,
-      Reading.ping,
-      OverviewCard.vitals,
-      OverviewCard.faces,
+    for (final (i, item) in const [
+      OverviewCard.flightMain,
+      OverviewCard.instruments,
+      OverviewCard.countermeasures,
+      OverviewCard.performanceSummary,
+      OverviewCard.power,
+      OverviewCard.assistGrid,
+      OverviewCard.status,
     ].indexed)
       DashboardTile(i, DashboardWidgetRegistry.bySource[item]!)
   ]);
@@ -284,7 +372,26 @@ class DashboardLayout {
         final size =
             spec.sizes.where((s) => s.name == item['size']).firstOrNull;
         final range = item['seconds'];
+        final compare = <Reading>[];
+        final source = spec.source;
+        if (source is OverviewChart &&
+            source.reading != null &&
+            item['compare'] is List) {
+          for (final name in item['compare']) {
+            final r = Reading.values.where((r) => r.name == name).firstOrNull;
+            if (r != null &&
+                DashboardTile.chartError([source.reading!, ...compare, r]) ==
+                    null) {
+              compare.add(r);
+            }
+            if (compare.length == 3) break;
+          }
+        }
         tiles.add(DashboardTile(id, spec,
+            comparisons: compare,
+            performanceMetric:
+                PerformanceMetric.values.asNameMap()[item['metric']] ??
+                    PerformanceMetric.fps,
             size: size,
             seconds: range is int && DashboardTile.ranges.contains(range)
                 ? range

@@ -33,6 +33,10 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>扫描电脑端避难所的二维码，配对游戏仪表。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>连接同一局域网中的电脑，同步游戏仪表并发送控制指令。</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>避难所会在回收或礼物时请求生物验证来保证安全，拒绝后会使用密码进行验证</string>
 	<key>NSPhotoLibraryUsageDescription</key>

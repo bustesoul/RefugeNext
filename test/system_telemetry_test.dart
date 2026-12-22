@@ -138,8 +138,7 @@ void main() {
     msg.vehicle.state.clearPower();
     msg.vehicle.state.flight.clearSettings();
     await render();
-    expect(find.text('暂无供电数据'), findsOneWidget);
-    expect(find.text('暂无飞行辅助数据'), findsOneWidget);
+    expect(find.text('暂无数据'), findsNWidgets(2));
     expect(find.text('已供电'), findsNothing);
   });
 

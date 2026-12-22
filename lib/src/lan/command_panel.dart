@@ -1,5 +1,18 @@
 part of 'flight_page.dart';
 
+// The ripple acknowledges the tap. Only errors need a separate message.
+WidgetStateProperty<Color?> _commandOverlay(Color color) =>
+    WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.pressed)) {
+        return color.withValues(alpha: .22);
+      }
+      if (states.contains(WidgetState.hovered) ||
+          states.contains(WidgetState.focused)) {
+        return color.withValues(alpha: .09);
+      }
+      return null;
+    });
+
 Future<void> _showCommandResult(
     BuildContext context, Future<String?> reply) async {
   final result = await reply;
@@ -86,8 +99,6 @@ class _QuickCommandsState extends State<_QuickCommands> {
                               child: const Text('完成'))
                         ])),
                     const SizedBox(height: 8),
-                    Text('按选择顺序排列，最多六项',
-                        style: palette.type(13, color: palette.muted)),
                     Expanded(
                         child: ListView(children: [
                       for (final item in QuickAction.values)
@@ -121,7 +132,7 @@ class _QuickCommandsState extends State<_QuickCommands> {
     } catch (_) {}
     if (mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('未能保存，快捷操作仅本次生效')));
+          .showSnackBar(const SnackBar(content: Text('快捷操作保存失败')));
     }
   }
 
@@ -178,14 +189,16 @@ class _QuickCommandsState extends State<_QuickCommands> {
         onPressed:
             enabled ? () => _showCommandResult(context, c.run(item)) : null,
         style: FilledButton.styleFrom(
-            foregroundColor: color,
-            backgroundColor: color.withValues(alpha: .09),
-            disabledForegroundColor: palette.muted,
-            disabledBackgroundColor: palette.line.withValues(alpha: .25),
-            minimumSize: const Size(0, 44),
-            padding: const EdgeInsets.symmetric(horizontal: 5),
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10))),
+                splashFactory: InkRipple.splashFactory,
+                foregroundColor: color,
+                backgroundColor: color.withValues(alpha: .09),
+                disabledForegroundColor: palette.muted,
+                disabledBackgroundColor: palette.line.withValues(alpha: .25),
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10)))
+            .copyWith(overlayColor: _commandOverlay(color)),
         child: busy
             ? const _Working()
             : FittedBox(fit: BoxFit.scaleDown, child: label));

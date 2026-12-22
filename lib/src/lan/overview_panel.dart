@@ -4,11 +4,12 @@ class _OverviewPanel extends StatelessWidget {
   const _OverviewPanel(
       {required this.view,
       required this.readings,
-      required this.preview,
+      required this.status,
       required this.reconnecting});
   final DashboardView view;
   final _OverviewReadings readings;
-  final bool preview, reconnecting;
+  final Widget status;
+  final bool reconnecting;
 
   Future<void> _edit(BuildContext context) async {
     await view.restore();
@@ -22,13 +23,6 @@ class _OverviewPanel extends StatelessWidget {
     final palette = _DashboardPalette.of(context);
     final tiles = view.layout.tiles;
     final stale = readings.stale;
-    final status = preview
-        ? '模拟中'
-        : reconnecting
-            ? '重连中'
-            : stale
-                ? '数据已过期'
-                : '实时';
     return Column(children: [
       SizedBox(
           height: 48,
@@ -39,12 +33,7 @@ class _OverviewPanel extends StatelessWidget {
               const SizedBox(width: 14),
             Text('总览', style: palette.type(19, weight: FontWeight.w800)),
             const Spacer(),
-            Icon(Icons.circle,
-                size: 9, color: stale ? palette.muted : palette.ready),
-            const SizedBox(width: 6),
-            Text(status,
-                style: palette.type(14,
-                    color: stale ? palette.muted : palette.ready)),
+            status,
             IconButton(
                 tooltip: '编辑总览',
                 icon: Icon(Icons.edit_outlined, color: palette.accent),
@@ -68,13 +57,17 @@ class _OverviewPanel extends StatelessWidget {
 /// carries no control capability, including inside compound cards.
 class _OverviewReadings {
   const _OverviewReadings(
-      {required this.frame,
+      {this.view,
+      this.exampleTrip,
+      required this.frame,
       required this.history,
       required this.person,
       required this.performance,
       required this.timeline,
       required this.controls,
       required this.stale});
+  final DashboardView? view;
+  final QuantumReading? exampleTrip;
   final FlightTelemetry? frame;
   final FlightHistory? history;
   final PersonalReading? person;
@@ -87,85 +80,30 @@ class _OverviewReadings {
     final palette = _DashboardPalette.of(context);
     final spec = tile.spec;
     Widget build() => switch (spec.source) {
-          Reading r => _numberTile(palette, spec, _reading(r)),
-          OverviewChart chart => _chart(palette, chart, tile.seconds),
-          OverviewCard card =>
-            _card(palette, card) ?? _numberTile(palette, spec, '—'),
+          Reading r => _numberTile(palette, spec, _values.display(r)),
+          OverviewChart() => _chart(palette, tile),
+          OverviewCard card => _card(context, palette, tile, card) ??
+              _numberTile(palette, spec, '—'),
           _ => _OverviewButton(spec, frame, controls),
         };
     final c = controls;
     if (c != null &&
         (spec.group == ComponentGroup.systems ||
-            spec.group == ComponentGroup.control)) {
+            spec.group == ComponentGroup.control ||
+            spec.source == OverviewCard.instruments)) {
       return ListenableBuilder(listenable: c, builder: (_, __) => build());
     }
     return build();
   }
 
-  String _num(num? n, String suffix, [int digits = 0]) =>
-      n == null || !n.isFinite ? '—' : '${n.toStringAsFixed(digits)}$suffix';
-  String _percent(double? n) => _num(n == null ? null : n * 100, '%');
-  String _performance(PerformanceMetric metric) => _num(
-      metric.read(performance?.debug),
-      ' ${metric.unit}',
-      metric == PerformanceMetric.fps ? 0 : 1);
-
-  String _reading(Reading r) {
-    final f = frame, p = person, q = f?.travel, d = performance?.debug;
-    final recovery = history?.shieldRecovery;
-    return switch (r) {
-      Reading.heart => _num(p?.heartRate, ' BPM'),
-      Reading.health => _percent(p?.health),
-      Reading.food => _percent(p?.food),
-      Reading.oxygen => _percent(p?.oxygen),
-      Reading.water => _percent(p?.water),
-      Reading.speed => _num(f?.speed, ' m/s'),
-      Reading.height => _num(f?.radarAltitude ?? f?.altitude, ' m'),
-      Reading.vertical => _num(f?.verticalSpeed, ' m/s', 1),
-      Reading.g => _num(f?.gForce, ' G', 1),
-      Reading.peak => _num(f?.peakG, ' G', 1),
-      Reading.density =>
-        f?.density != null && f!.density! > 0 && f.density! < .0001
-            ? '<0.0001 kg/m³'
-            : _num(f?.density, ' kg/m³', 4),
-      Reading.shield => _percent(f?.shieldLevel),
-      Reading.hull => _percent(f?.hull),
-      Reading.hydrogen => _percent(f?.hydrogen),
-      Reading.quantum => _percent(f?.quantum),
-      Reading.destination => q?.destination ?? '—',
-      Reading.calibration => _percent(q?.calibration),
-      Reading.distance => q?.meters == null ? '—' : q!.distance,
-      Reading.arrival => q?.arrival == null ? '—' : q!.arrivalTime,
-      Reading.travelSpeed => _num(q?.speeds?.current, ' Mm/s', 2),
-      Reading.decoys => _num(f?.tactical.decoys, ''),
-      Reading.noise => _num(f?.tactical.noise, ''),
-      Reading.recovery => f?.shieldLevel == 1
-          ? '已充满'
-          : f?.shieldLevel == null || recovery == null
-              ? '—'
-              : _num(recovery.fractionPerSecond * 100, '%/秒', 2),
-      Reading.fps => _performance(PerformanceMetric.fps),
-      Reading.frame => _performance(PerformanceMetric.frame),
-      Reading.server => _performance(PerformanceMetric.server),
-      Reading.ping => _performance(PerformanceMetric.ping),
-      Reading.memory => d != null && d.hasVram() ? '${d.vram.usedMb} MiB' : '—',
-    };
-  }
+  OverviewValues get _values =>
+      OverviewValues(frame, person, performance, history);
 
   Widget _numberTile(
       _DashboardPalette palette, ComponentSpec spec, String value) {
-    final ratio = switch (spec.source) {
-      Reading.shield => frame?.shieldLevel,
-      Reading.hull => frame?.hull,
-      Reading.hydrogen => frame?.hydrogen,
-      Reading.quantum => frame?.quantum,
-      Reading.health => person?.health,
-      Reading.food => person?.food,
-      Reading.oxygen => person?.oxygen,
-      Reading.water => person?.water,
-      Reading.calibration => frame?.travel?.calibration,
-      _ => null
-    };
+    final source = spec.source;
+    final ratio =
+        source is Reading && source.unit == '%' ? _values.number(source) : null;
     return _Panel(
         padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -188,7 +126,7 @@ class _OverviewReadings {
                           style: palette.type(25, weight: FontWeight.w800))))),
           if (ratio != null)
             LinearProgressIndicator(
-                value: ratio.clamp(0, 1),
+                value: (ratio / 100).clamp(0, 1),
                 minHeight: 5,
                 color: palette.accent,
                 backgroundColor: palette.line,
@@ -197,8 +135,25 @@ class _OverviewReadings {
         ]));
   }
 
-  Widget? _card(_DashboardPalette palette, OverviewCard card) {
-    final f = frame, h = history, t = f?.tactical, travel = f?.travel;
+  Widget? _card(BuildContext context, _DashboardPalette palette,
+      DashboardTile tile, OverviewCard card) {
+    final f = frame,
+        h = history,
+        t = f?.tactical,
+        travel = f?.travel ?? exampleTrip;
+    final speeds = travel?.speeds;
+    final perf = performance;
+    Future<void> update({int? seconds, PerformanceMetric? metric}) async {
+      if (view == null) return;
+      final ok =
+          await view!.updateCard(tile.id, seconds: seconds, metric: metric);
+      if (!ok && context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('卡片设置保存失败')));
+      }
+    }
+
+    void changeRange(int seconds) => unawaited(update(seconds: seconds));
     final personal = person == null
         ? null
         : _PersonalPanel(palette, person!, timeline, performance);
@@ -222,8 +177,21 @@ class _OverviewReadings {
       OverviewCard.mission => scroll(personal?._mission()),
       OverviewCard.events =>
         timeline == null ? null : scroll(_RecentEvents(timeline!)),
-      OverviewCard.status =>
-        f?.systems == null ? null : _FlightStatus(palette, f!),
+      OverviewCard.session => perf?.game == null
+          ? null
+          : scroll(_PersonalPanel._session(palette, perf!)),
+      OverviewCard.flightMain => f == null || h == null
+          ? null
+          : _FlightMain(f, h, tile.seconds, changeRange, stale: stale),
+      OverviewCard.instruments => f == null || h == null
+          ? null
+          : _flightInstruments(palette, f, h, controls),
+      OverviewCard.jumpSpeed => speeds == null
+          ? null
+          : _Panel(child: _QuantumSpeedPanel(speeds, travel!.meters != null)),
+      OverviewCard.status => f?.systems == null
+          ? null
+          : _FlightStatus(palette, f!, controls: controls),
       OverviewCard.boost => f?.boost == null
           ? null
           : _Panel(child: Center(child: _BoostBar(f?.boost, stale: stale))),
@@ -238,6 +206,10 @@ class _OverviewReadings {
       OverviewCard.signals => f == null || h == null
           ? null
           : scroll(_TacticalPanel(palette, f, h, controls)._signals()),
+      OverviewCard.countermeasures => f == null || h == null
+          ? null
+          : _TacticalPanel(palette, f, h, controls)
+              ._countermeasures(f.tactical, false),
       OverviewCard.weapons =>
         t?.weapons == null ? null : scroll(_Weapons(t!, false)),
       OverviewCard.defense =>
@@ -246,90 +218,56 @@ class _OverviewReadings {
         t == null || t.settings.isEmpty && t.turretNightVision == null
             ? null
             : scroll(_WeaponSettings(t, controls)),
-      OverviewCard.power => scroll(system?._powerCard()),
+      OverviewCard.power => system?._powerCard(fill: true),
       OverviewCard.hull => scroll(system?._hullCard()),
       OverviewCard.assists => scroll(system?._assistCard()),
+      OverviewCard.assistGrid => system?._assistGrid(),
       OverviewCard.commands => scroll(_QuickCommands(controls)),
+      OverviewCard.performanceSummary =>
+        _PerformancePanel._summary(palette, perf),
+      OverviewCard.performance => perf?.debug == null
+          ? null
+          : scroll(_PerformancePanel(perf, tile.performanceMetric, tile.seconds,
+                  (metric) => unawaited(update(metric: metric)), changeRange)
+              ._chart(context, plotHeight: 180)),
+      OverviewCard.rendering => perf?.debug == null
+          ? null
+          : scroll(_PerformancePanel._rendering(palette, perf!)),
+      OverviewCard.server => perf?.debug?.hasServer() != true
+          ? null
+          : scroll(_PerformancePanel._server(palette, perf!)),
       OverviewCard.network => performance?.debug?.hasNetwork() != true
           ? null
           : scroll(_PerformancePanel._network(palette, performance)),
     };
   }
 
-  Widget _chart(_DashboardPalette palette, OverviewChart chart, int seconds) {
+  Widget _chart(_DashboardPalette palette, DashboardTile tile) {
     final f = frame, h = history, q = f?.travel;
-    if (chart == OverviewChart.automatic &&
-        q != null &&
-        q.phase != QuantumPhase.cooldown) {
+    final automatic = tile.spec.source == OverviewChart.automatic;
+    if (automatic && q != null && q.phase != QuantumPhase.cooldown) {
       return _Panel(child: _QuantumPanel(palette, q, f?.quantum));
     }
-    final flight = switch (chart) {
-      OverviewChart.automatic => h?.metric ?? FlightMetric.speed,
-      OverviewChart.speed => FlightMetric.speed,
-      OverviewChart.radar => FlightMetric.radarAltitude,
-      OverviewChart.altitude => FlightMetric.altitude,
-      _ => null,
-    };
-    final metric = switch (chart) {
-      OverviewChart.fps => PerformanceMetric.fps,
-      OverviewChart.frame => PerformanceMetric.frame,
-      OverviewChart.server => PerformanceMetric.server,
-      OverviewChart.ping => PerformanceMetric.ping,
-      _ => null,
-    };
-    Iterable<(double, double?)>? points;
-    String value, title = chart.label;
-    if (flight != null) {
-      if (f != null) points = h?.window(seconds, series: flight);
-      (title, value) = switch (flight) {
-        FlightMetric.speed => ('航速', _reading(Reading.speed)),
-        FlightMetric.radarAltitude => ('离地高度', _num(f?.radarAltitude, ' m')),
-        FlightMetric.altitude => ('海拔高度', _num(f?.altitude, ' m')),
-      };
-    } else if (metric != null) {
-      points = performance?.window(metric, seconds);
-      value = _performance(metric);
-    } else if (chart == OverviewChart.shield) {
-      if (f != null) {
-        points = h
-            ?.shieldWindow(seconds)
-            .map((p) => (p.$1, p.$2 == null ? null : p.$2! * 100));
-      }
-      value = _reading(Reading.shield);
-    } else {
-      points = q?.speeds?.windowFor(seconds);
-      value = _reading(Reading.travelSpeed);
+    final metrics = automatic
+        ? [
+            switch (h?.metric) {
+              FlightMetric.radarAltitude => Reading.radar,
+              FlightMetric.altitude => Reading.altitude,
+              _ => Reading.speed,
+            }
+          ]
+        : tile.metrics;
+    final lines = <_MetricLine>[];
+    for (final metric in metrics) {
+      // Switch the whole window when the height reference changes.
+      final r = metric == Reading.height
+          ? (f?.radarAltitude != null ? Reading.radar : Reading.altitude)
+          : metric;
+      final samples =
+          h?.overview.window(r, tile.seconds) ?? const <MetricPoint>[];
+      lines.add(_MetricLine(metric, _values.display(r), samples));
     }
-    final spots = <FlSpot>[
-      if (points != null)
-        for (final (t, y) in points) y == null ? FlSpot.nullSpot : FlSpot(t, y)
-    ];
-    return _Panel(
-        child: Column(children: [
-      Row(children: [
-        Expanded(
-            child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(title, style: palette.type(16)))),
-        Text(seconds == 30 ? '30秒' : '${seconds ~/ 60}分钟',
-            style: palette.type(13, color: palette.muted))
-      ]),
-      SizedBox(
-          height: 47,
-          child: Align(
-              alignment: Alignment.centerLeft,
-              child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(value,
-                      style: palette.type(32, weight: FontWeight.w800))))),
-      Expanded(
-          child: spots.any((s) => s != FlSpot.nullSpot)
-              ? _HistoryPlot(spots, seconds)
-              : Center(
-                  child: Text('—',
-                      style: palette.type(18, color: palette.muted)))),
-    ]));
+    return _MetricChart(lines, tile.seconds);
   }
 }
 
@@ -376,6 +314,8 @@ class _OverviewButton extends StatelessWidget {
             type: MaterialType.transparency,
             child: InkWell(
                 key: ValueKey(action),
+                splashFactory: InkRipple.splashFactory,
+                overlayColor: _commandOverlay(accent),
                 borderRadius: BorderRadius.circular(16),
                 onTap: busy || send == null
                     ? null

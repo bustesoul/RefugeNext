@@ -16,8 +16,7 @@ class _TacticalPanel extends StatelessWidget {
         const Spacer(),
         Icon(Icons.center_focus_strong, color: palette.accent, size: 18),
         const SizedBox(width: 5),
-        Text(data.mode ?? '模式未知',
-            style: palette.type(15, color: palette.accent)),
+        Text(data.mode ?? '—', style: palette.type(15, color: palette.accent)),
       ]),
       for (final row in [0, 5]) ...[
         const SizedBox(height: 8),
@@ -29,38 +28,40 @@ class _TacticalPanel extends StatelessWidget {
     ]));
   }
 
+  Widget _countermeasures(TacticalTelemetry data, bool tall) => _Panel(
+      padding: EdgeInsets.symmetric(horizontal: 14, vertical: tall ? 18 : 10),
+      child: Row(children: [
+        _counter(Icons.flare, '诱饵弹', data.decoys),
+        Container(
+            width: 1,
+            height: 36,
+            color: palette.line,
+            margin: const EdgeInsets.symmetric(horizontal: 12)),
+        _counter(Icons.graphic_eq, '噪声弹', data.noise),
+      ]));
+
   @override
   Widget build(BuildContext context) {
     final data = frame.tactical;
     final tall = MediaQuery.sizeOf(context).height >= 780;
     const gap = SizedBox(height: 9);
     return Column(children: [
-      _signals(),
+      _SourceCard(OverviewCard.signals, _signals()),
       Expanded(
           child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(vertical: 9),
         clipBehavior: Clip.hardEdge,
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _Panel(
-              padding: EdgeInsets.symmetric(
-                  horizontal: 14, vertical: tall ? 18 : 10),
-              child: Row(children: [
-                _counter(Icons.flare, '诱饵弹', data.decoys),
-                Container(
-                    width: 1,
-                    height: 36,
-                    color: palette.line,
-                    margin: const EdgeInsets.symmetric(horizontal: 12)),
-                _counter(Icons.graphic_eq, '噪声弹', data.noise),
-              ])),
+          _SourceCard(
+              OverviewCard.countermeasures, _countermeasures(data, tall)),
           gap,
-          _Weapons(data, tall),
+          _SourceCard(OverviewCard.weapons, _Weapons(data, tall)),
           gap,
-          _Defense(frame, history, tall),
+          _SourceCard(OverviewCard.defense, _Defense(frame, history, tall)),
           if (data.settings.isNotEmpty || data.turretNightVision != null) ...[
             gap,
-            _WeaponSettings(data, controls)
+            _SourceCard(OverviewCard.settings, _WeaponSettings(data, controls))
           ],
         ]),
       )),
@@ -75,6 +76,7 @@ class _TacticalPanel extends StatelessWidget {
       _ => (palette.unknown, palette.unknownSurface),
     };
     return Tooltip(
+        triggerMode: TooltipTriggerMode.tap,
         message: '${lamp.label} · ${state.label}',
         child: Container(
           height: 32,
@@ -147,7 +149,7 @@ class _Weapons extends StatelessWidget {
       if (guns == null || guns.isEmpty)
         Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(guns == null ? '当前席位未回传武器数据' : '暂无武器',
+            child: Text(guns == null ? '暂无武器数据' : '暂无武器',
                 style: palette.type(14, color: palette.muted)))
       else
         for (final (i, gun) in guns.indexed) ...[
@@ -250,7 +252,7 @@ class _Defense extends StatelessWidget {
                   Expanded(
                       child: spots.isEmpty
                           ? Center(
-                              child: Text('暂无护盾读数',
+                              child: Text('—',
                                   style:
                                       palette.type(13, color: palette.muted)))
                           : LineChart(

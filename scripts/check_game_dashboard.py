@@ -5,13 +5,6 @@ from pathlib import Path
 from zipfile import ZipFile
 
 
-SDK = Path(__file__).resolve().parents[1] / "lib/src/lan/sc"
-NOTICES = {
-    "StarCitizen-SDK-LICENSE.txt": SDK / "LICENSE",
-    "StarCitizen-SDK-NOTICE.txt": SDK / "StarCitizen-SDK-NOTICE.txt",
-}
-
-
 def check(path: Path, candidate: bool) -> None:
     def require(ok: bool, message: str) -> None:
         if not ok:
@@ -21,14 +14,6 @@ def check(path: Path, candidate: bool) -> None:
         files = {s.replace("\\", "/"): s for s in bundle.namelist()}
         windows = "refuge_next.exe" in files
         require(windows or "AndroidManifest.xml" in files, "expected Windows ZIP or APK")
-        folder = "data" if windows else "assets"
-        for name, source in NOTICES.items():
-            entry = files.get(f"{folder}/{name}")
-            if candidate:
-                require(entry is not None and bundle.read(entry) == source.read_bytes(),
-                        f"missing or outdated {name}")
-            else:
-                require(entry is None, f"unexpected {name}")
         if windows:
             exe = bundle.read(files["refuge_next.exe"])
             require((b"vip.kirakira.refuge_next/game" in exe) == candidate,

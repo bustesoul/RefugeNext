@@ -106,7 +106,9 @@ void main() {
     Future<void> render() =>
         tester.pumpWidget(MaterialApp(home: FlightPage(performance: h)));
     await render();
-    expect(find.text('尚未收到性能数据'), findsOneWidget);
+    expect(find.text('暂无性能数据'), findsOneWidget);
+    expect(find.text('请开启游戏遥测调试信息'), findsOneWidget);
+    expect(find.byType(SelectableText), findsNothing);
     expect(find.text('模拟中'), findsNothing);
     expect(find.byType(LineChart), findsNothing);
     h.observe(stats(ping: 32), 1000);

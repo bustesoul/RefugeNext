@@ -12,6 +12,8 @@ import 'sc/telemetry.pb.dart'
 
 export 'system_telemetry.dart';
 
+part 'overview_metrics.dart';
+
 /// A single flight instrument reading. Fuel, hull and shield use 0–1.
 class FlightTelemetry {
   const FlightTelemetry({
@@ -89,7 +91,17 @@ enum ShieldSide {
   final String label;
 }
 
-enum ShieldCondition { normal, damaged, critical }
+enum ShieldCondition {
+  normal,
+  damaged,
+  critical;
+
+  static ShieldCondition fromPercent(int percent) => switch (percent) {
+        < 30 => critical,
+        < 60 => damaged,
+        _ => normal,
+      };
+}
 
 class ShieldLevels {
   const ShieldLevels(
@@ -111,11 +123,8 @@ class ShieldLevels {
 
   int percent(ShieldSide side) => (this[side] * 100).round();
 
-  ShieldCondition condition(ShieldSide side) => switch (percent(side)) {
-        < 30 => ShieldCondition.critical,
-        < 60 => ShieldCondition.damaged,
-        _ => ShieldCondition.normal,
-      };
+  ShieldCondition condition(ShieldSide side) =>
+      ShieldCondition.fromPercent(percent(side));
 }
 
 enum FlightMetric { speed, radarAltitude, altitude }
@@ -151,7 +160,11 @@ class FlightHistory {
         : FlightMetric.radarAltitude;
   }
 
-  void clear() => _samples.clear();
+  final overview = OverviewHistory();
+  void clear({bool shipOnly = false}) {
+    _samples.clear();
+    overview.clear(shipOnly: shipOnly);
+  }
 
   void add(int ms, double? speed,
       {double? radarAltitude,
@@ -278,9 +291,6 @@ class FlightSimulation {
   }
 
   FlightSimulation() {
-    for (var i = -300; i < 0; i++) {
-      performance.simulate(i);
-    }
     for (var i = -300 * hz; i < 0; i++) {
       final radar = _radarAltitude(i / hz);
       history.add(i * 1000 ~/ hz, _speed(i / hz),
@@ -289,6 +299,25 @@ class FlightSimulation {
           quantum: .61 - i / hz / 1500,
           radarAltitude: radar,
           altitude: 1220 + radar);
+      if (i % hz == 0) performance.simulate(i ~/ hz);
+      if (i % 4 == 0) {
+        final t = i / hz;
+        final f = FlightTelemetry(
+            speed: _speed(t),
+            altitude: 1220 + radar,
+            radarAltitude: radar,
+            verticalSpeed: -1000 * _rate * sin(t * _rate),
+            gForce: _g(t),
+            peakG: 7.5,
+            density: _density(radar),
+            hull: .96,
+            shields: _shields(t),
+            hydrogen: .74 - t / 1000,
+            quantum: .61 - t / 1500,
+            tactical: TacticalTelemetry.preview(t, quantum: false));
+        history.overview.observe(i * 1000 ~/ hz,
+            OverviewValues(f, previewPerson(t), performance, history));
+      }
     }
     _record();
   }
@@ -307,8 +336,12 @@ class FlightSimulation {
         quantum: current.quantum,
         radarAltitude: current.radarAltitude,
         altitude: current.altitude);
+    history.overview.observe(_tick * 1000 ~/ hz,
+        OverviewValues(current, person, performance, history));
   }
 
+  static double _g(double t) => 1.2 + .45 * sin(t / 2) + .25 * sin(t / 4);
+  static double _density(double radar) => 1.225 * exp(-(1220 + radar) / 8500);
   static const _rate = 2 * pi / 90;
   static double _radarAltitude(double t) => 1200 + 1000 * cos(t * _rate);
 
@@ -418,13 +451,13 @@ class FlightSimulation {
       altitude: travel == null ? 1220 + radar : null,
       radarAltitude: travel == null ? radar : null,
       verticalSpeed: travel == null ? -1000 * _rate * sin(t * _rate) : null,
-      density: travel != null ? 0 : 1.225 * exp(-(1220 + radar) / 8500),
+      density: travel != null ? 0 : _density(radar),
       boost: _boost(t),
       systems: applySimulationControls(
           SystemTelemetry.preview(landing: landing, quantum: travel != null),
           _overrides),
       peakG: 7.5,
-      gForce: 1.2 + .45 * sin(t / 2) + .25 * sin(t / 4),
+      gForce: _g(t),
       hull: .96,
       shields: _shields(t),
       tactical: TacticalTelemetry.preview(t, quantum: travel != null),

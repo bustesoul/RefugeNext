@@ -70,9 +70,9 @@ void main() {
     expect(end.distance, '2.00 km');
     final missing = read(leg(eta: double.nan, distance: -1));
     expect(missing.phase, QuantumPhase.traveling);
-    expect(missing.countdown, '--');
-    expect(missing.arrivalTime, '--');
-    expect(missing.distance, '--');
+    expect(missing.countdown, '—');
+    expect(missing.arrivalTime, '—');
+    expect(missing.distance, '—');
     expect(read(leg(eta: 0, distance: 0)).countdown, '00:00');
     expect(
         read(VehicleQuantumTravel(
@@ -288,7 +288,7 @@ void main() {
         home: FlightPage(live: live, history: FlightHistory(), stale: true)));
     expect(find.text('01:30:11'), findsOneWidget);
     expect(find.text('80.00 Gm'), findsOneWidget);
-    expect(find.text('--'), findsWidgets);
+    expect(find.text('—'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 }

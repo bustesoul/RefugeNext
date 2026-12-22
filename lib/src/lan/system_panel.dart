@@ -31,8 +31,21 @@ class _SystemPanel extends StatelessWidget {
     Assist.labels,
   ];
 
-  Widget _powerCard() {
+  Widget _powerCard({bool fill = false}) {
     final powered = data.power.values.where((v) => v).length;
+    Widget powerRow(int start) {
+      final row = Row(
+          crossAxisAlignment:
+              fill ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
+          children: [
+            for (var j = 0; j < 3; j++) ...[
+              if (j > 0) const SizedBox(width: 6),
+              Expanded(child: _power(PowerGroup.values[start + j])),
+            ],
+          ]);
+      return fill ? Expanded(child: row) : row;
+    }
+
     return _Panel(
         child: Column(children: [
       _title(Icons.bolt, '系统供电',
@@ -40,18 +53,13 @@ class _SystemPanel extends StatelessWidget {
               ? null
               : Text('$powered / ${data.power.length} 已供电',
                   style: palette.type(14, color: palette.accent))),
-      if (data.power.isEmpty)
-        _empty('暂无供电数据')
+      if (data.power.isEmpty && !fill)
+        _empty()
       else ...[
         const SizedBox(height: 9),
         for (var i = 0; i < PowerGroup.values.length; i += 3) ...[
           if (i > 0) const SizedBox(height: 6),
-          Row(children: [
-            for (var j = 0; j < 3; j++) ...[
-              if (j > 0) const SizedBox(width: 6),
-              Expanded(child: _power(PowerGroup.values[i + j])),
-            ],
-          ]),
+          powerRow(i),
         ],
       ],
     ]));
@@ -111,7 +119,7 @@ class _SystemPanel extends StatelessWidget {
         child: Column(children: [
       _title(Icons.tune, '飞行辅助'),
       if (data.assists.isEmpty)
-        _empty('暂无飞行辅助数据')
+        _empty()
       else ...[
         Divider(color: palette.line, height: 14),
         for (var i = 0; i < _mainAssists.length; i += 2)
@@ -121,6 +129,32 @@ class _SystemPanel extends StatelessWidget {
       ],
     ]));
   }
+
+  // Coupled and cruise already have controls in the adjacent flight status bar.
+  static const _gridAssists = [
+    (Assist.speed, Assist.gravity),
+    (Assist.gSafe, Assist.wind),
+    (Assist.nightVision, Assist.aim),
+    (Assist.proximity, Assist.landing),
+    (Assist.stability, Assist.core),
+    (Assist.attitude, Assist.course),
+  ];
+
+  Widget _assistGrid() => _Panel(
+          child: Column(children: [
+        _title(Icons.tune, '飞行辅助'),
+        Divider(color: palette.line, height: 12),
+        for (final (left, right) in _gridAssists)
+          Expanded(
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                Expanded(child: _assist(left)),
+                VerticalDivider(
+                    width: 22, indent: 7, endIndent: 7, color: palette.line),
+                Expanded(child: _assist(right)),
+              ])),
+      ]));
 
   @override
   Widget build(BuildContext context) => controls == null
@@ -133,13 +167,13 @@ class _SystemPanel extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 12),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _QuickCommands(controls),
+          _SourceCard(OverviewCard.commands, _QuickCommands(controls)),
           gap,
-          _powerCard(),
+          _SourceCard(OverviewCard.power, _powerCard()),
           gap,
-          _hullCard(),
+          _SourceCard(OverviewCard.hull, _hullCard()),
           gap,
-          _assistCard(),
+          _SourceCard(OverviewCard.assists, _assistCard()),
         ]));
   }
 
@@ -151,12 +185,13 @@ class _SystemPanel extends StatelessWidget {
         if (trailing != null) trailing,
       ]);
 
-  Widget _empty(String label) => Padding(
+  Widget _empty() => Padding(
       padding: const EdgeInsets.only(top: 14, bottom: 6),
-      child: Text(label, style: palette.type(14, color: palette.muted)));
+      child: Text('暂无数据', style: palette.type(14, color: palette.muted)));
 
   Widget _power(PowerGroup group) {
-    final on = data.power[group]!;
+    final state = data.power[group];
+    final on = state == true;
     final icon = switch (group) {
       PowerGroup.reactor => Icons.bolt,
       PowerGroup.engines => Icons.rocket_launch_outlined,
@@ -195,7 +230,12 @@ class _SystemPanel extends StatelessWidget {
                             style: palette.type(13,
                                 color: on ? palette.ink : palette.muted)),
                         const SizedBox(height: 3),
-                        Text(on ? '已供电' : '已关闭',
+                        Text(
+                            state == null
+                                ? '—'
+                                : on
+                                    ? '已供电'
+                                    : '已关闭',
                             style: palette.type(11,
                                 color: on ? palette.ready : palette.muted)),
                       ]),
@@ -225,33 +265,9 @@ class _SystemPanel extends StatelessWidget {
               interactive: enabled,
               trailing: busy ? const _Working() : null));
 
-  Widget _control(
-      SystemControl? control, Widget Function(bool enabled, bool busy) child) {
-    final current = control?.value(data);
-    final busy = control != null && (controls?.busy(control) ?? false);
-    final enabled = control != null &&
-        current != null &&
-        !busy &&
-        (simulate != null || (controls?.available(control, current) ?? false));
-    return Material(
-        type: MaterialType.transparency,
-        child: Builder(
-            builder: (context) => InkWell(
-                  key: control == null ? null : ValueKey(control),
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: !enabled
-                      ? null
-                      : () async {
-                          if (simulate != null) {
-                            simulate!(control, !current);
-                            return;
-                          }
-                          await _showCommandResult(
-                              context, controls!.request(control, current));
-                        },
-                  child: child(enabled, busy),
-                )));
-  }
+  Widget _control(SystemControl? control,
+          Widget Function(bool enabled, bool busy) child) =>
+      _systemToggle(control, data, controls, simulate, child);
 
   Widget _pair(Widget a, Widget b) => Row(children: [
         Expanded(child: a),
@@ -275,8 +291,7 @@ class _SystemPanel extends StatelessWidget {
                   ? _ControlSwitch(value.enabled)
                   : null);
       if (!mismatch) return row;
-      return Tooltip(
-          message: value.enabled ? '已开启，当前未生效' : '已关闭，当前仍在生效', child: row);
+      return Tooltip(message: value.enabled ? '待生效' : '仍在生效', child: row);
     }
 
     final control = SystemControl.byAssist[assist];
@@ -305,6 +320,38 @@ class _SystemPanel extends StatelessWidget {
             const SizedBox(width: 4),
             trailing ?? Text(value, style: palette.type(13, color: color)),
           ]));
+}
+
+Widget _systemToggle(
+    SystemControl? control,
+    SystemTelemetry? data,
+    SystemControls? controls,
+    void Function(SystemControl, bool)? simulate,
+    Widget Function(bool enabled, bool busy) child) {
+  final current = data == null ? null : control?.value(data);
+  final busy = control != null && (controls?.busy(control) ?? false);
+  final enabled = control != null &&
+      current != null &&
+      !busy &&
+      (simulate != null || (controls?.available(control, current) ?? false));
+  return Material(
+      type: MaterialType.transparency,
+      child: Builder(
+          builder: (context) => InkWell(
+                key: control == null ? null : ValueKey(control),
+                borderRadius: BorderRadius.circular(10),
+                onTap: !enabled
+                    ? null
+                    : () async {
+                        if (simulate != null) {
+                          simulate(control, !current);
+                          return;
+                        }
+                        await _showCommandResult(
+                            context, controls!.request(control, current));
+                      },
+                child: child(enabled, busy),
+              )));
 }
 
 class _Working extends StatelessWidget {

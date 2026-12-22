@@ -213,7 +213,8 @@ void main() {
         find.byType(SingleChildScrollView), const Offset(0, -900));
     await tester.pumpAndSettle();
     expect(find.text('导弹').hitTestable(), findsOneWidget);
-    expect(find.text('暂无护盾读数').hitTestable(), findsOneWidget);
+    expect(find.text('—').hitTestable(), findsWidgets);
+    expect(find.text('暂无护盾读数'), findsNothing);
     message.clearWeapons();
     message.vehicle = VehicleFrame(
         state: VehicleState(
@@ -229,7 +230,7 @@ void main() {
     await render();
     await tester.tap(find.text('战术'));
     await tester.pump();
-    expect(find.text('当前席位未回传武器数据'), findsOneWidget);
+    expect(find.text('暂无武器数据'), findsOneWidget);
     expect(find.text('0'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

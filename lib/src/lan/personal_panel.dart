@@ -27,20 +27,26 @@ class _PersonalPanel extends StatelessWidget {
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _identity(),
+        _SourceCard(OverviewCard.identity, _identity()),
         gap,
-        _vitals(),
+        _SourceCard(OverviewCard.vitals, _vitals()),
         gap,
-        _environment(),
+        _SourceCard(OverviewCard.environment, _environment()),
         gap,
-        _mission(),
-        if (timeline != null) ...[gap, _RecentEvents(timeline!)],
-        if (monitor?.game != null) ...[gap, _session(monitor!)],
+        _SourceCard(OverviewCard.mission, _mission()),
+        if (timeline != null) ...[
+          gap,
+          _SourceCard(OverviewCard.events, _RecentEvents(timeline!))
+        ],
+        if (monitor?.game != null) ...[
+          gap,
+          _SourceCard(OverviewCard.session, _session(palette, monitor!))
+        ],
       ]),
     );
   }
 
-  Widget _session(PerformanceHistory info) {
+  static Widget _session(_DashboardPalette palette, PerformanceHistory info) {
     final game = info.game!;
     final date = info.universeTime;
     final time = date == null
@@ -123,7 +129,7 @@ class _PersonalPanel extends StatelessWidget {
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Tooltip(
               message: full,
-              child: Text(full.isEmpty ? '位置未知' : full,
+              child: Text(full.isEmpty ? '—' : full,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: palette.type(15))),
@@ -232,7 +238,7 @@ class _PersonalPanel extends StatelessWidget {
         const Spacer(),
         _tag(
             air == null
-                ? '大气未知'
+                ? '—'
                 : air
                     ? '可呼吸'
                     : '不可呼吸',

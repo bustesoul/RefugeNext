@@ -43,22 +43,49 @@ class DashboardView extends ChangeNotifier {
     }
   }
 
-  Future<bool> saveLayout(DashboardLayout next) async {
-    await restore();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(DashboardLayout.storageKey, next.encode())) {
-        return false;
-      }
-      if (!_closed) {
-        layout = next;
-        notifyListeners();
-      }
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
+  // Range and metric taps on different cards can arrive before the previous
+  // preference write completes. Apply each change to the latest saved layout.
+  late Future<bool> _writes = Future.value(true);
+  Future<bool> saveLayout(DashboardLayout next) => _write((_) => next);
+
+  Future<bool> updateCard(int id, {int? seconds, PerformanceMetric? metric}) =>
+      _write((current) => DashboardLayout([
+            for (final tile in current.tiles)
+              if (tile.id == id)
+                tile.configure(seconds: seconds, performanceMetric: metric)
+              else
+                tile
+          ]));
+
+  Future<bool> appendCard(DashboardTile card) =>
+      _write((current) => DashboardLayout([
+            ...current.tiles,
+            DashboardTile(current.nextId, card.spec,
+                size: card.size,
+                seconds: card.seconds,
+                performanceMetric: card.performanceMetric)
+          ]));
+
+  Future<bool> _write(DashboardLayout Function(DashboardLayout) change) =>
+      _writes = _writes.then((_) async {
+        await restore();
+        if (_closed) return false;
+        final next = change(layout);
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          if (!await prefs.setString(
+              DashboardLayout.storageKey, next.encode())) {
+            return false;
+          }
+          if (!_closed) {
+            layout = next;
+            notifyListeners();
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      });
 
   Future<void> _pin(bool value) async {
     try {

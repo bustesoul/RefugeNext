@@ -101,7 +101,7 @@ class RemoteControls extends SystemControls {
   Future<String?> _request(Enum a, bool? current) async {
     final key = _id(a);
     if (busy(a) || !_allowed.containsKey(key) || current != _allowed[key]) {
-      return '当前状态不支持此操作';
+      return '当前不可用';
     }
     final id = ++_seq;
     final reply = Completer<String?>();
@@ -115,8 +115,8 @@ class RemoteControls extends SystemControls {
     });
     notifyListeners();
     try {
-      return await reply.future.timeout(const Duration(seconds: 6),
-          onTimeout: () => '电脑未响应，请核对游戏状态');
+      return await reply.future
+          .timeout(const Duration(seconds: 6), onTimeout: () => '电脑未响应');
     } finally {
       if (_outstanding[a]?.seq == id) {
         _outstanding.remove(a);

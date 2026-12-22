@@ -55,7 +55,7 @@ void main() {
       final p = requests.last;
       expect(p.values, isNot(contains(a.command)));
       phone.result({...p, 'error': await executeRemote(game, p)});
-      expect(await reply, contains('游戏已接收'));
+      expect(await reply, isNull);
     }
     expect(calls, QuickAction.values.map((a) => a.command));
   });

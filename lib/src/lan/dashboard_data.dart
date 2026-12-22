@@ -189,7 +189,7 @@ class DashboardData {
         TelemetryStreamResponse()..mergeFromJsonMap(p['vehicle']),
         remote: true,
         remoteTravel: _quantum(p['travel'], ms));
-    if (next?.ship != flight?.ship) history.clear();
+    if (next?.ship != flight?.ship) history.clear(shipOnly: true);
     flight = next;
     final f = flight?.frame;
     if (f != null && phase == GamePhase.live) {
@@ -201,6 +201,11 @@ class DashboardData {
           shield: f.shieldLevel);
     }
     history.rates(p['rates']);
+    if (phase == GamePhase.live) {
+      history.overview.observe(
+          ms, OverviewValues(f, person, performance, history),
+          actor: p.containsKey('actor'), stats: p.containsKey('stats'));
+    }
     controls.refresh(p['epoch'], phase == GamePhase.live ? p['controls'] : {});
   }
 

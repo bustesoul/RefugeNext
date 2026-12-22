@@ -30,7 +30,7 @@ void main() {
         .whereType<LanLink>()
         .single;
     final initial = active();
-    expect(initial.status, contains('启动失败'));
+    expect(initial.status, '互联启动失败');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     expect(active(), same(initial));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -39,7 +39,7 @@ void main() {
     await tester.pump();
     final resumed = active();
     expect(resumed, isNot(same(initial)));
-    expect(resumed.status, contains('启动失败'));
+    expect(resumed.status, '互联启动失败');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(active(), same(resumed));
@@ -48,6 +48,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets('dashboard navigation follows $brightness', (tester) async {
+      SharedPreferences.setMockInitialValues({});
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 640);
       tester.view.viewPadding = const FakeViewPadding(bottom: 20);
@@ -82,6 +83,16 @@ void main() {
       final disabled = tester.widget<Icon>(flight).color!;
       final idle =
           tester.widget<Icon>(find.byIcon(Icons.monitor_heart_outlined)).color!;
+      final overview = find.byKey(const ValueKey(DashboardTab.overview));
+      final overviewBackground =
+          find.descendant(of: overview, matching: find.byType(DecoratedBox));
+      void expectIdleOverview() {
+        expect(tester.widget<Icon>(find.byIcon(Icons.grid_view_outlined)).color,
+            idle);
+        expect(overviewBackground, findsNothing);
+      }
+
+      expectIdleOverview();
       double difference(Color icon) =>
           (Color.alphaBlend(icon, surface).computeLuminance() -
                   surface.computeLuminance())
@@ -92,10 +103,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(view.tab, isNull);
       expect(changes, 0);
+      await tester.tap(overview);
+      await tester.pumpAndSettle();
+      expect(view.tab, DashboardTab.overview);
+      expect(tester.widget<Icon>(find.byIcon(Icons.grid_view_rounded)).color,
+          colors.onPrimary);
+      final decoration = tester
+          .widget<DecoratedBox>(overviewBackground)
+          .decoration as BoxDecoration;
+      expect(decoration.color, colors.primary);
       await tester.tap(find.byKey(const ValueKey(DashboardTab.performance)));
       await tester.pumpAndSettle();
       expect(view.tab, DashboardTab.performance);
-      expect(changes, 1);
+      expect(changes, 2);
+      expectIdleOverview();
       expect(find.byIcon(Icons.monitor_heart_rounded), findsOneWidget);
       expect(find.byIcon(Icons.person_outlined), findsOneWidget);
       expect(tester.takeException(), isNull);

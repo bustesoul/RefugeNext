@@ -12,6 +12,7 @@ import 'package:refuge_next/src/lan/game_connection.dart';
 import 'package:refuge_next/src/lan/system_controls.dart';
 import 'package:refuge_next/src/lan/tactical_telemetry.dart';
 import 'package:refuge_next/src/lan/game_page.dart';
+import 'package:refuge_next/src/lan/lan_page.dart' show GameConnectionCard;
 import 'package:refuge_next/src/lan/game_process.dart';
 import 'package:refuge_next/src/lan/performance_telemetry.dart';
 import 'package:refuge_next/src/lan/game_telemetry.dart';
@@ -53,14 +54,16 @@ class Processes extends GameProcessService {
 }
 
 class Session implements GameTelemetry {
-  Session(this.verify);
+  Session(this.verify, {this.actionError});
   final VerifySocket verify;
+  final GrpcError? actionError;
   final frames = StreamController<TelemetryStreamResponse>();
   bool closed = false;
   @override
   Future<Set<String>> authenticate(String passphrase) async {
     if (!await verify(12345)) throw GrpcError.unavailable();
     if (passphrase != 'good') throw GrpcError.unauthenticated(passphrase);
+    if (actionError case final error?) throw error;
     return {'v_lights'};
   }
 
@@ -167,18 +170,20 @@ void main() {
   late Config config;
   late GameConnectionService game;
   late List<Session> sessions;
+  GrpcError? actionError;
   int now = 0;
   setUp(() {
     now = 0;
     processes = Processes();
     config = Config();
+    actionError = null;
     sessions = [];
     game = GameConnectionService(
         processes: processes,
         profiles: config,
         now: () => now,
         connect: (verify) {
-          final session = Session(verify);
+          final session = Session(verify, actionError: actionError);
           sessions.add(session);
           return session;
         });
@@ -517,6 +522,40 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
+  testWidgets(
+      'Windows shows the telemetry guide only while waiting for the service',
+      (tester) async {
+    processes
+      ..current = null
+      ..listening = false;
+    game.start();
+    final menu = MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(body: GameConnectionCard(service: game)));
+    await tester.pumpWidget(menu);
+    expect(find.byType(TelemetryGuide), findsNothing);
+    processes.current = process();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('开启游戏遥测'), findsOneWidget);
+    expect(find.textContaining('通讯、面部捕捉、VR & 头部追踪'), findsOneWidget);
+    expect(find.textContaining('最底部'), findsOneWidget);
+    expect(find.text('是'), findsNWidgets(3));
+    expect(find.text('查看连接状态'), findsOneWidget);
+    await tester.pumpWidget(MaterialApp(home: GamePage(service: game)));
+    await tester.pumpAndSettle();
+    expect(find.byType(TelemetryGuide), findsOneWidget);
+    expect(find.textContaining('Comms, FOIP'), findsNothing);
+    processes.listening = true;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(game.phase, GamePhase.waitingPlayer);
+    expect(find.byType(TelemetryGuide), findsNothing);
+    await tester.pumpWidget(menu);
+    expect(find.byType(TelemetryGuide), findsNothing);
+    game.pause();
+  });
+
   testWidgets('waits for game and verified listener before reading profile',
       (tester) async {
     processes
@@ -543,6 +582,71 @@ void main() {
     await tester.pump(const Duration(seconds: 15));
     expect(game.phase, GamePhase.waitingPlayer);
     expect(sessions, hasLength(1));
+    game.pause();
+  });
+
+  testWidgets('tray monitors successive games without opening a dashboard',
+      (tester) async {
+    processes
+      ..current = null
+      ..listening = false;
+    game.start();
+    await tester.pump();
+    expect(config.reads, 0);
+    processes
+      ..current = process()
+      ..listening = true;
+    await tester.pump(const Duration(seconds: 3));
+    sessions.single.emit(1);
+    await tester.pump();
+    expect(game.phase, GamePhase.live);
+
+    processes
+      ..current = null
+      ..listening = false;
+    await tester.pump(const Duration(seconds: 3));
+    expect(game.phase, GamePhase.waitingGame);
+    expect(sessions.single.closed, isTrue);
+    expect(game.currentFrame, isNull);
+    expect(game.history.window(30), isEmpty);
+    expect(config.reads, 1);
+
+    processes
+      ..current = process(birth: 200)
+      ..listening = true;
+    await tester.pump(const Duration(seconds: 3));
+    expect(sessions, hasLength(2));
+    expect(config.reads, 2);
+    sessions.last.emit(1);
+    await tester.pump();
+    expect(game.phase, GamePhase.live);
+    game.pause();
+  });
+
+  testWidgets('read-only game can stream and recover without changing secrets',
+      (tester) async {
+    actionError = GrpcError.permissionDenied();
+    game.start();
+    await tester.pump();
+    sessions.single.frames.add(TelemetryStreamResponse(
+        actor: ActorFrame(state: ActorState(crewRole: 1, locomotion: 3)),
+        vehicle: VehicleFrame(
+            state: VehicleState(name: 'A', lightsEnabled: false))));
+    await tester.pump();
+    expect(game.phase, GamePhase.live);
+    expect(game.controls.available(SystemControl.lights, false), isFalse);
+    expect(sessions.single.sent, isEmpty);
+
+    sessions.single.frames.addError(GrpcError.permissionDenied());
+    await tester.pump();
+    expect(game.phase, GamePhase.backoff);
+    expect(game.detail, '游戏未允许读取遥测数据');
+    actionError = GrpcError.unimplemented();
+    await tester.pump(const Duration(seconds: 2));
+    expect(sessions, hasLength(2));
+    sessions.last.emit(1);
+    await tester.pump();
+    expect(game.phase, GamePhase.live);
     game.pause();
   });
 
@@ -636,12 +740,14 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(MaterialApp(home: GamePage(service: game)));
     expect(find.text('数据已过期'), findsOneWidget);
+    expect(find.textContaining('口令框上方'), findsOneWidget);
     expect(game.history.window(30), hasLength(2));
     now = 5300;
     session.emit(3);
     await tester.pump();
     await tester.pump();
     expect(find.text('实时'), findsOneWidget);
+    expect(find.textContaining('口令框上方'), findsNothing);
     expect(sessions, hasLength(1));
     expect(find.text('断开'), findsNothing);
     game.pause();

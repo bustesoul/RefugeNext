@@ -15,14 +15,14 @@ void main() {
   });
   if (gameCandidate) {
     testWidgets(
-        'Windows connection card starts off and shows automatic passphrase reading',
+        'Windows connection card starts off and explains automatic monitoring',
         (tester) async {
       await tester.pumpWidget(MaterialApp(
           theme: ThemeData.dark(),
           home: const Scaffold(body: GameConnectionCard())));
       expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
           isFalse);
-      expect(find.text('启动时自动读取遥测口令'), findsOneWidget);
+      expect(find.text('随游戏启动'), findsOneWidget);
       expect(find.text('打开仪表'), findsNothing);
     });
   }
@@ -55,7 +55,7 @@ void main() {
     final features = FeatureSelectionPage().features;
     final visible = !enabled &&
         const bool.fromEnvironment('REFUGE_GAME_DASHBOARD') &&
-        (Platform.isWindows || Platform.isAndroid);
+        (Platform.isWindows || Platform.isAndroid || Platform.isIOS);
     expect(find.text('游戏连接'), visible ? findsOneWidget : findsNothing);
     expect(features.where((item) => item.title == '游戏连接'),
         hasLength(visible ? 1 : 0));

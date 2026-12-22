@@ -59,20 +59,105 @@ class _Phone extends LanLink {
 
 void main() {
   final phones = <_Phone>[];
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {bool waiting = false}) async {
     phones.clear();
     SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(MaterialApp(home: LanPage(createPhoneLink: () {
-      final phone = _Phone();
-      phones.add(phone);
-      return phone;
-    })));
-    phones.single
-      ..online()
-      ..sample(123);
+    await tester
+        .pumpWidget(const MaterialApp(home: Scaffold(body: Text('主界面'))));
+    Navigator.of(tester.element(find.text('主界面'))).push(MaterialPageRoute<void>(
+        builder: (_) => LanPage(createPhoneLink: () {
+              final phone = _Phone();
+              phones.add(phone);
+              return phone;
+            })));
     await tester.pump();
+    phones.single.online();
+    if (!waiting) phones.single.sample(123);
+    await tester.pumpAndSettle();
+    if (waiting) return;
     expect(find.text('实时'), findsOneWidget);
   }
+
+  Future<void> expectHome(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    expect(find.text('主界面'), findsOneWidget);
+    expect(find.byType(LanPage), findsNothing);
+    expect(phones.last.closed, isTrue);
+  }
+
+  testWidgets('dashboard back button returns straight to the main screen',
+      (tester) async {
+    await open(tester);
+    await tester.tap(find.byType(BackButton));
+    await expectHome(tester);
+  }, skip: Platform.isWindows);
+
+  testWidgets('system back leaves the waiting screen in one step',
+      (tester) async {
+    await open(tester, waiting: true);
+    expect(find.text('电脑已连接'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await expectHome(tester);
+  }, skip: Platform.isWindows);
+
+  testWidgets(
+      'phone shows telemetry settings until the PC connects to the game',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await open(tester, waiting: true);
+    expect(find.text('开启游戏遥测'), findsNothing);
+    phones.single.onData!({
+      'kind': 'frame',
+      'id': 0,
+      'session': 1,
+      'phase': 'waitingService',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('等待游戏遥测'), findsOneWidget);
+    expect(find.text('开启游戏遥测'), findsOneWidget);
+    expect(find.text('GameTelemetryEnabled'), findsOneWidget);
+    expect(find.text('GameTelemetryTriggerActions'), findsOneWidget);
+    expect(find.text('GameTelemetryDebugInfo'), findsOneWidget);
+    expect(find.text('是'), findsNWidgets(3));
+    expect(tester.takeException(), isNull);
+    phones.single.sample(123);
+    await tester.pumpAndSettle();
+    expect(find.text('开启游戏遥测'), findsNothing);
+    expect(find.byType(FlightPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await expectHome(tester);
+  }, skip: Platform.isWindows);
+
+  testWidgets('phone shows telemetry help for stale game data only',
+      (tester) async {
+    await open(tester);
+    expect(find.text('实时'), findsOneWidget);
+    expect(find.textContaining('口令框上方'), findsNothing);
+    phones.single.sample(123, phase: 'stale');
+    await tester.pump();
+    expect(find.text('数据已过期'), findsOneWidget);
+    expect(find.textContaining('口令框上方'), findsOneWidget);
+    phones.single.sample(125);
+    await tester.pump();
+    expect(find.textContaining('口令框上方'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, skip: Platform.isWindows);
+
+  testWidgets('overview status opens management and back returns home',
+      (tester) async {
+    await open(tester);
+    await tester.tap(find.byKey(const ValueKey(DashboardTab.overview)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('实时'));
+    await tester.pumpAndSettle();
+    expect(find.text('打开同步仪表'), findsOneWidget);
+    expect(phones.single.closed, isFalse);
+    await tester.tap(find.byType(BackButton));
+    await expectHome(tester);
+  }, skip: Platform.isWindows);
 
   Future<void> resume(WidgetTester tester) async {
     final last = phones.last;
@@ -111,13 +196,17 @@ void main() {
     expect(
         phone.sent.where((p) => p['kind'] == 'view' || p['kind'] == 'follow'),
         isEmpty);
-    await tester.binding.handlePopRoute();
-    await tester.pump();
+    await tester.tap(find.text('实时'));
+    await tester.pumpAndSettle();
     expect(find.text('打开同步仪表'), findsOneWidget);
     expect(find.text('断开连接'), findsOneWidget);
     expect(find.text('双向跟随'), findsNothing);
     expect(find.textContaining('非官方工具'), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.tap(find.text('打开同步仪表'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FlightPage>(find.byType(FlightPage)).view, same(view));
+    await tester.binding.handlePopRoute();
+    await expectHome(tester);
   }, skip: Platform.isWindows);
 
   testWidgets(
@@ -143,6 +232,7 @@ void main() {
     expect(phones.last.sent, isEmpty);
     phones.last.sample(321, phase: 'stale');
     await tester.pump();
+    expect(find.textContaining('口令框上方'), findsNothing);
     expect(page().live, same(old.live));
     expect(page().controls, isNull);
     phones.last.sample(222);
@@ -182,10 +272,7 @@ void main() {
     await open(tester);
     await resume(tester);
     await tester.binding.handlePopRoute();
-    await tester.pump();
-    expect(find.text('附近的电脑'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
+    await expectHome(tester);
     await tester.pump(const Duration(seconds: 6));
     expect(tester.takeException(), isNull);
   }, skip: Platform.isWindows);

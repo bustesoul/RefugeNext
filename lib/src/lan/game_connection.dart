@@ -22,7 +22,7 @@ import 'sc/telemetry.pbgrpc.dart';
 enum GamePhase {
   paused('已暂停'),
   waitingGame('等待游戏'),
-  waitingService('等待遥测'),
+  waitingService('等待游戏遥测'),
   unverified('未确认游戏进程'),
   needDirectory('选择游戏目录'),
   needSecret('等待遥测口令'),
@@ -210,9 +210,19 @@ class GameConnectionService extends ChangeNotifier {
         final socket = await _processes.inspect(clientPort);
         return epoch == _generation && socket.listening && socket.game == game;
       });
-      final actions = await client.authenticate(passphrase);
+      // Telemetry can be enabled without granting access to game actions.
+      try {
+        final actions = await client.authenticate(passphrase);
+        if (epoch != _generation) return;
+        controls.connect(
+            actions, (action) => client.trigger(passphrase, action));
+      } on GrpcError catch (error) {
+        if (error.code != StatusCode.permissionDenied &&
+            error.code != StatusCode.unimplemented) {
+          rethrow;
+        }
+      }
       if (epoch != _generation) return;
-      controls.connect(actions, (action) => client.trigger(passphrase, action));
       _show(GamePhase.waitingPlayer);
       _schedule(3);
       _subscription = client.watch(passphrase).listen(
@@ -231,9 +241,7 @@ class GameConnectionService extends ChangeNotifier {
   void _failed(int epoch, String secret, Object? error) {
     if (epoch != _generation) return;
     _close();
-    if (error is GrpcError &&
-        (error.code == StatusCode.unauthenticated ||
-            error.code == StatusCode.permissionDenied)) {
+    if (error is GrpcError && error.code == StatusCode.unauthenticated) {
       _rejected.add(secret);
       _show(GamePhase.rejected);
       _schedule(2);
@@ -271,7 +279,7 @@ class GameConnectionService extends ChangeNotifier {
         ship: next?.ship ?? '',
         seat: message.actor.state.seatName,
         activity: reading?.activity ?? Activity.unknown);
-    if (next?.ship != previous?.ship) history.clear();
+    if (next?.ship != previous?.ship) history.clear(shipOnly: true);
     if (reading?.activity != last?.activity) dashboardView.resetForSeat();
     _freshness?.cancel();
     if (next == null && reading == null && !message.hasGame()) {
@@ -310,6 +318,8 @@ class GameConnectionService extends ChangeNotifier {
           radarAltitude: next.frame.radarAltitude,
           altitude: next.frame.altitude);
     }
+    history.overview.observe(
+        now, OverviewValues(next?.frame, reading, performance, history));
     currentFrame = message;
     person.value = reading;
     flight.value = next;

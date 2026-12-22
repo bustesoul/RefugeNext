@@ -22,7 +22,7 @@ class _Discovery extends LanLink {
   Future<void> start() async {
     starts++;
     active = true;
-    status = '正在搜索电脑';
+    status = '手机互联';
     notifyListeners();
   }
 
@@ -140,7 +140,7 @@ void main() {
     phone.pair();
     await tester.pumpAndSettle();
     expect(find.text('核对配对码'), findsOneWidget);
-    expect(find.textContaining('控制游戏'), findsOneWidget);
+    expect(find.text('允许手机查看仪表并控制游戏'), findsOneWidget);
     expect(find.text('确认配对'), findsOneWidget);
     expect(find.text('取消'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);

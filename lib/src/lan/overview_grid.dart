@@ -47,7 +47,8 @@ class _OverviewGrid extends StatelessWidget {
     return GridView.builder(
         controller: controller,
         primary: false,
-        padding: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.only(
+            top: _TileDelegate.gap, bottom: _TileDelegate.bottomPadding),
         gridDelegate: _TileDelegate(tiles, hinge),
         itemCount: tiles.length,
         findChildIndexCallback: (key) => positions[key],
@@ -61,6 +62,8 @@ class _OverviewGrid extends StatelessWidget {
 
 class _TileDelegate extends SliverGridDelegate {
   const _TileDelegate(this.tiles, this.hinge);
+  static const gap = 8.0;
+  static const bottomPadding = 16.0;
   final List<DashboardTile> tiles;
   final Rect? hinge;
 
@@ -70,7 +73,6 @@ class _TileDelegate extends SliverGridDelegate {
 
   @override
   SliverGridLayout getLayout(SliverConstraints constraints) {
-    const gap = 8.0;
     final width = constraints.crossAxisExtent;
     final split =
         hinge != null && hinge!.left >= 280 && width - hinge!.right >= 280;
@@ -82,7 +84,7 @@ class _TileDelegate extends SliverGridDelegate {
                 ? 8
                 : 4;
     final heights = List.filled(columns, 0);
-    final cells = <SliverGridGeometry>[];
+    final positions = <({int row, int rows, double left, double width})>[];
     var row = 0;
     var start = 0;
     for (final tile in tiles) {
@@ -109,15 +111,29 @@ class _TileDelegate extends SliverGridDelegate {
       final extent = split ? (second ? width - origin : hinge!.left) : width;
       final unit = (extent - gap) / (split ? 4 : columns);
       final rows = tile.rows;
-      cells.add(SliverGridGeometry(
-          scrollOffset: row * 92.0 + gap,
-          crossAxisOffset: origin + gap + (second ? start - 4 : start) * unit,
-          mainAxisExtent: rows * 92.0 - gap,
-          crossAxisExtent: math.max(1, unit * span - gap)));
+      positions.add((
+        row: row,
+        rows: rows,
+        left: origin + gap + (second ? start - 4 : start) * unit,
+        width: math.max(1.0, unit * span - gap),
+      ));
       heights.fillRange(start, start + span, row + rows);
       start += span;
     }
-    return _TileGeometry(cells, heights.reduce(math.max) * 92.0);
+    final rows = heights.reduce(math.max);
+    // Fit a nearly full two-column dashboard above the navigation bar.
+    // Longer layouts retain their normal row height and scroll.
+    final fit = (constraints.viewportMainAxisExtent - bottomPadding) /
+        math.max(1, rows);
+    final extent = columns == 8 && fit >= 84 && fit < 92 ? fit : 92.0;
+    return _TileGeometry([
+      for (final p in positions)
+        SliverGridGeometry(
+            scrollOffset: p.row * extent,
+            crossAxisOffset: p.left,
+            mainAxisExtent: p.rows * extent - gap,
+            crossAxisExtent: p.width)
+    ], rows == 0 ? 0 : rows * extent - gap);
   }
 }
 
@@ -138,4 +154,39 @@ class _TileGeometry extends SliverGridLayout {
   @override
   int getMaxChildIndexForScrollOffset(double scrollOffset) =>
       math.max(0, cells.lastIndexWhere((c) => c.scrollOffset <= scrollOffset));
+}
+
+/// Pack each page's previews into the shortest column in reading order.
+class _GalleryDelegate extends SliverGridDelegate {
+  const _GalleryDelegate(this.cards);
+  final List<ComponentSpec> cards;
+
+  @override
+  bool shouldRelayout(_GalleryDelegate oldDelegate) =>
+      cards != oldDelegate.cards;
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) {
+    const gap = 10.0;
+    final width = constraints.crossAxisExtent;
+    final columns = width >= 916
+        ? 3
+        : width >= 576
+            ? 2
+            : 1;
+    final cardWidth = (width - (columns - 1) * gap) / columns;
+    final heights = List.filled(columns, 0.0);
+    final cells = <SliverGridGeometry>[];
+    for (final card in cards) {
+      final col = heights.indexOf(heights.reduce(math.min));
+      final height = card.rows * 92.0 - 8 + 50; // Padding and title.
+      cells.add(SliverGridGeometry(
+          scrollOffset: heights[col],
+          crossAxisOffset: col * (cardWidth + gap),
+          mainAxisExtent: height,
+          crossAxisExtent: cardWidth));
+      heights[col] += height + gap;
+    }
+    return _TileGeometry(cells, heights.reduce(math.max));
+  }
 }

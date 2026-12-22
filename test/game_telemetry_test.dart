@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -229,7 +230,8 @@ void main() {
             matching: find.byType(Icon)))
         .color!;
     await show(null);
-    expect(find.byTooltip('暂无加力数据'), findsOneWidget);
+    expect(find.byTooltip('暂无加力数据'), findsNothing);
+    expect(find.text('加力余量'), findsOneWidget);
     await show(VehicleThrusterBoost(engaged: true, output: .42, reserves: .84));
     expect(find.text('加力启动'), findsOneWidget);
     expect(find.text('42%'), findsOneWidget);
@@ -414,6 +416,42 @@ void main() {
     expect(history.window(30), isEmpty);
   });
 
+  testWidgets('single shield ring tracks the face, falling back to the total',
+      (tester) async {
+    final history = FlightHistory()..add(0, 123);
+    final bolt = find.byIcon(Icons.bolt_rounded);
+    final ring =
+        find.ancestor(of: bolt, matching: find.byType(CustomPaint)).first;
+    Finder shieldText(String value) => find.descendant(
+        of: find.byKey(const ValueKey('source.instruments')),
+        matching: find.text(value));
+    Future<void> render(TelemetryStreamResponse message) =>
+        tester.pumpWidget(MaterialApp(
+            home: FlightPage(
+                live: GameFlight.decode(message)!, history: history)));
+    for (final level in [1.0, .5, .25, 0.0]) {
+      await render(snapshot([level]));
+      final label = shieldText('${(level * 100).round()}%');
+      expect(tester.getTopLeft(label).dy,
+          greaterThan(tester.getBottomLeft(ring).dy));
+      expect(tester.getCenter(bolt), tester.getCenter(ring));
+      final pattern = paints
+        ..circle(strokeWidth: 8, style: PaintingStyle.stroke);
+      if (level > 0 && level < 1) {
+        pattern.arc(
+            startAngle: -math.pi / 2 - math.pi * level,
+            sweepAngle: 2 * math.pi * level,
+            strokeCap: StrokeCap.round);
+      }
+      expect(tester.renderObject(ring), pattern);
+    }
+    await render(snapshot([]));
+    expect(shieldText('75%'), findsOneWidget);
+    expect(tester.renderObject(ring), paints..arc(sweepAngle: 1.5 * math.pi));
+    await render(snapshot([])..vehicle.state.clearShields());
+    expect(bolt, findsNothing);
+  });
+
   testWidgets(
       'real instruments use actual shield layout and show missing readings',
       (tester) async {
@@ -429,6 +467,8 @@ void main() {
       expect(find.text('实时'), findsOneWidget);
       expect(find.text('模拟中'), findsNothing);
       expect(find.text(entry.key), findsOneWidget);
+      expect(find.byIcon(Icons.bolt_rounded),
+          entry.value.length == 2 ? findsNothing : findsOneWidget);
       expect(find.textContaining(RegExp('护盾监控|护盾正常|护盾受损|护盾告急')), findsNothing);
       expect(find.text('75%'), findsOneWidget);
       expect(find.text('—'), findsNWidgets(7));

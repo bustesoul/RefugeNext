@@ -35,18 +35,6 @@ def dartDefines = (project.findProperty("dart-defines") ?: "").split(",").collec
 def lanTest = dartDefines.contains("REFUGE_LAN_TEST=true")
 def gameDashboard = lanTest || dartDefines.contains("REFUGE_GAME_DASHBOARD=true")
 
-if (gameDashboard) {
-    def notices = tasks.register("prepareDashboardNotices", Sync) {
-        from("../../lib/src/lan/sc") {
-            include "LICENSE", "StarCitizen-SDK-NOTICE.txt"
-            rename "LICENSE", "StarCitizen-SDK-LICENSE.txt"
-        }
-        into layout.buildDirectory.dir("generated/dashboardNotices")
-    }
-    android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir("generated/dashboardNotices"))
-    tasks.named("preBuild").configure { dependsOn(notices) }
-}
-
 android {
     sourceSets.main.java.srcDir(gameDashboard ? "src/lan/kotlin" : "src/normal/kotlin")
     namespace = "vip.kirakira.starcitizenlite"

@@ -10,7 +10,7 @@ class _OverviewEditor extends StatefulWidget {
 
 class _OverviewEditorState extends State<_OverviewEditor> {
   late List<DashboardTile> _tiles = widget.view.layout.tiles;
-  late int _nextId = _tiles.fold(0, (v, t) => math.max(v, t.id + 1));
+  late int _nextId = widget.view.layout.nextId;
   final _scroll = ScrollController();
   EdgeDraggingAutoScroller? _auto;
   bool _saving = false;
@@ -22,6 +22,7 @@ class _OverviewEditorState extends State<_OverviewEditor> {
       person: _sample.person,
       performance: _sample.performance,
       timeline: _events,
+      exampleTrip: _exampleTrip(),
       controls: null,
       stale: true);
 
@@ -43,22 +44,15 @@ class _OverviewEditorState extends State<_OverviewEditor> {
     } else {
       setState(() => _saving = false);
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('未能保存布局，请重试')));
+          .showSnackBar(const SnackBar(content: Text('布局保存失败')));
     }
   }
 
   Future<void> _add() async {
-    final spec = await showModalBottomSheet<ComponentSpec>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        showDragHandle: true,
-        builder: (_) => const _ComponentLibrary());
-    if (!mounted || spec == null) return;
-    final tile = DashboardTile(_nextId++, spec);
-    final configured = await _settings(tile, adding: true);
-    if (!mounted || configured == null) return;
-    setState(() => _tiles = [..._tiles, configured]);
+    final configured = await _library();
+    if (!mounted || configured == null || configured.isEmpty) return;
+    _nextId += configured.length;
+    setState(() => _tiles = [..._tiles, ...configured]);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(_scroll.position.maxScrollExtent,
@@ -67,19 +61,14 @@ class _OverviewEditorState extends State<_OverviewEditor> {
     });
   }
 
-  Future<DashboardTile?> _settings(DashboardTile tile, {bool adding = false}) =>
-      showModalBottomSheet<DashboardTile>(
-          context: context,
-          isScrollControlled: true,
-          useSafeArea: true,
-          showDragHandle: true,
-          builder: (_) => _TileSettings(tile, _preview, adding: adding));
+  Future<List<DashboardTile>?> _library([DashboardTile? tile]) =>
+      _openLibrary(context, _preview, _nextId, existing: tile);
 
   Future<void> _change(DashboardTile tile) async {
-    final configured = await _settings(tile);
+    final configured = await _library(tile);
     if (!mounted || configured == null) return;
     setState(() => _tiles = [
-          for (final entry in _tiles) entry == tile ? configured : entry
+          for (final entry in _tiles) entry == tile ? configured.single : entry
         ]);
   }
 
@@ -94,7 +83,7 @@ class _OverviewEditorState extends State<_OverviewEditor> {
 
   Widget _editable(BuildContext context, DashboardTile tile) {
     final palette = _DashboardPalette.of(context);
-    final name = tile.spec.label;
+    final name = tile.label;
     final label = Container(
         decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12), color: palette.handle),
@@ -219,19 +208,12 @@ class _OverviewEditorState extends State<_OverviewEditor> {
                     child: AbsorbPointer(
                         absorbing: _saving,
                         child: Column(children: [
-                          Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 10, 12, 3),
-                              child: Text('示例数据 · 长按拖动排序，点击调整组件',
-                                  style:
-                                      palette.type(13, color: palette.muted))),
-                          Expanded(
-                              child: _tiles.isEmpty
-                                  ? Center(
-                                      child: Text('从下方添加第一个组件',
-                                          style: palette.type(15,
-                                              color: palette.muted)))
-                                  : _OverviewGrid(_tiles, _editable,
-                                      controller: _scroll)),
+                          if (_tiles.isEmpty)
+                            const Spacer()
+                          else
+                            Expanded(
+                                child: _OverviewGrid(_tiles, _editable,
+                                    controller: _scroll)),
                           Padding(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 16, vertical: 10),
@@ -241,163 +223,23 @@ class _OverviewEditorState extends State<_OverviewEditor> {
                                   icon: const Icon(Icons.add),
                                   label: const Text('添加组件'),
                                   onPressed: _add)),
+                          if (_tiles.isEmpty) const Spacer(),
                         ]))))));
   }
 }
 
-class _ComponentLibrary extends StatefulWidget {
-  const _ComponentLibrary();
-  @override
-  State<_ComponentLibrary> createState() => _ComponentLibraryState();
-}
-
-class _ComponentLibraryState extends State<_ComponentLibrary> {
-  ComponentGroup? group;
-  String query = '';
-  @override
-  Widget build(BuildContext context) {
-    final palette = _DashboardPalette.of(context);
-    final options = DashboardWidgetRegistry.entries
-        .where((spec) =>
-            (group == null || spec.group == group) &&
-            ('${spec.label} ${spec.group.label} ${spec.source.name}'
-                .toLowerCase()
-                .contains(query)))
-        .toList()
-      ..sort((a, b) => a.group.index.compareTo(b.group.index));
-    return Padding(
-        padding:
-            EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-        child: FractionallySizedBox(
-            heightFactor: .9,
-            child: Column(children: [
-              const Text('组件库',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                  child: TextField(
-                      onChanged: (s) =>
-                          setState(() => query = s.trim().toLowerCase()),
-                      decoration: InputDecoration(
-                          hintText: '搜索组件',
-                          prefixIcon: const Icon(Icons.search),
-                          isDense: true,
-                          filled: true,
-                          border: OutlineInputBorder(
-                              borderSide: BorderSide.none,
-                              borderRadius: BorderRadius.circular(16))))),
-              SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(children: [
-                    for (final g in <ComponentGroup?>[
-                      null,
-                      ...ComponentGroup.values
-                    ])
-                      Padding(
-                          padding: const EdgeInsets.only(right: 7),
-                          child: ChoiceChip(
-                              selected: g == group,
-                              showCheckmark: false,
-                              label: Text(g?.label ?? '全部'),
-                              onSelected: (_) => setState(() => group = g)))
-                  ])),
-              Expanded(
-                  child: options.isEmpty
-                      ? const Center(child: Text('没有匹配的组件'))
-                      : ListView.builder(
-                          key: ValueKey((query, group)),
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          itemCount: options.length,
-                          itemBuilder: (_, index) {
-                            final spec = options[index];
-                            return ListTile(
-                                key: ValueKey(spec.key),
-                                leading: Icon(spec.icon, color: palette.accent),
-                                title: Text(spec.label),
-                                subtitle: Text(spec.group.label),
-                                trailing: Icon(Icons.add_circle_outline,
-                                    color: palette.accent),
-                                onTap: () => Navigator.pop(context, spec));
-                          })),
-            ])));
+// The regular preview starts in atmospheric flight. Fixed jump cards need
+// a separate in-progress leg without changing either automatic flight card.
+QuantumReading _exampleTrip() {
+  final speeds = QuantumSpeedHistory();
+  for (var ms = 0; ms <= 20000; ms += 250) {
+    speeds.addRemote(ms, 210 * math.sin(ms / 30000 * math.pi));
   }
-}
-
-class _TileSettings extends StatefulWidget {
-  const _TileSettings(this.tile, this.preview, {required this.adding});
-  final DashboardTile tile;
-  final _OverviewReadings preview;
-  final bool adding;
-  @override
-  State<_TileSettings> createState() => _TileSettingsState();
-}
-
-class _TileSettingsState extends State<_TileSettings> {
-  late DashboardTile tile = widget.tile;
-
-  Widget _group(String title, List<Widget> children) => Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-        Wrap(spacing: 7, runSpacing: 2, children: children)
-      ]));
-
-  @override
-  Widget build(BuildContext context) => SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(tile.spec.label,
-                style:
-                    const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 12),
-            Text('组件预览 · 示例数据', style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 6),
-            Center(
-                child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                        maxWidth: tile.size == TileSize.small ? 200 : 520),
-                    child: SizedBox(
-                        height: tile.rows * 92.0 - 8,
-                        child: IgnorePointer(
-                            child: ExcludeSemantics(
-                                child: widget.preview
-                                    .buildTile(context, tile)))))),
-            _group('组件大小', [
-              for (final size in tile.spec.sizes)
-                ChoiceChip(
-                    label: Text(size.label),
-                    selected: tile.size == size,
-                    onSelected: (_) =>
-                        setState(() => tile = tile.configure(size: size)))
-            ]),
-            Text('小组件占 2 列，中号占 4 列，大号占 8 列。屏幕较窄时自动适配。',
-                style: Theme.of(context).textTheme.bodySmall),
-            if (tile.spec.chart) ...[
-              _group('图表指标', [
-                for (final chart in OverviewChart.values)
-                  ChoiceChip(
-                      label: Text(chart.label),
-                      selected: tile.spec.source == chart,
-                      onSelected: (_) =>
-                          setState(() => tile = tile.configure(chart: chart)))
-              ]),
-              _group('时间范围', [
-                for (final seconds in DashboardTile.ranges)
-                  ChoiceChip(
-                      label: Text(seconds == 30 ? '30秒' : '${seconds ~/ 60}分钟'),
-                      selected: tile.seconds == seconds,
-                      onSelected: (_) => setState(
-                          () => tile = tile.configure(seconds: seconds)))
-              ]),
-            ],
-            const SizedBox(height: 14),
-            FilledButton(
-                onPressed: () => Navigator.pop(context, tile),
-                child: Text(widget.adding ? '添加到总览' : '完成'))
-          ])));
+  return QuantumReading(QuantumPhase.traveling,
+      destination: '微科技',
+      speeds: speeds,
+      meters: 1.2e9,
+      seconds: 12,
+      progress: .68,
+      arrival: DateTime(2956, 1, 1, 18, 42, 30));
 }

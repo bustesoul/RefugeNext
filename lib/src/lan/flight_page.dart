@@ -24,7 +24,10 @@ import 'quantum_travel.dart';
 import 'tactical_telemetry.dart';
 
 part 'overview_panel.dart';
+part 'overview_chart.dart';
 part 'overview_editor.dart';
+part 'overview_source.dart';
+part 'overview_library.dart';
 part 'overview_grid.dart';
 part 'tactical_panel.dart';
 part 'system_panel.dart';
@@ -51,11 +54,15 @@ class FlightPage extends StatefulWidget {
       this.person,
       this.timeline,
       this.controls,
+      this.onManageConnection,
+      this.staleHint,
       this.reconnecting = false,
       this.stale = false})
       : assert(!reconnecting || stale),
         assert(live == null || history != null);
   final DashboardView? view;
+  final VoidCallback? onManageConnection;
+  final String? staleHint;
   final PerformanceHistory? performance;
   final GameTimeline? timeline;
   final SystemControls? controls;
@@ -113,6 +120,9 @@ class _FlightPageState extends State<FlightPage> with WidgetsBindingObserver {
   void _redraw() => setState(() {});
   SystemControls? get _controls =>
       widget.preview || widget.stale ? null : widget.controls;
+  void Function(SystemControl, bool)? get _simulate => widget.preview
+      ? (c, value) => setState(() => _simulation.setControl(c, value))
+      : null;
   _Tab? get _manual => _view.tab;
 
   @override
@@ -174,6 +184,7 @@ class _FlightPageState extends State<FlightPage> with WidgetsBindingObserver {
       _Tab.overview => _OverviewPanel(
           view: _view,
           readings: _OverviewReadings(
+              view: _view,
               frame: frame,
               history: history,
               person: person,
@@ -181,7 +192,7 @@ class _FlightPageState extends State<FlightPage> with WidgetsBindingObserver {
               timeline: widget.preview ? _demoTimeline : widget.timeline,
               controls: _controls,
               stale: widget.stale),
-          preview: widget.preview,
+          status: _connectionStatus(palette),
           reconnecting: widget.reconnecting),
       _Tab.performance => _PerformancePanel(
           monitor,
@@ -194,10 +205,7 @@ class _FlightPageState extends State<FlightPage> with WidgetsBindingObserver {
           widget.preview ? _demoTimeline : widget.timeline, monitor),
       _Tab.tactical => _TacticalPanel(palette, frame!, history!, _controls),
       _Tab.systems => _SystemPanel(palette, frame!.systems!,
-          controls: _controls,
-          simulate: widget.preview
-              ? (c, value) => setState(() => _simulation.setControl(c, value))
-              : null),
+          controls: _controls, simulate: _simulate),
     };
     return _avoidHinge(
         context,
@@ -207,6 +215,23 @@ class _FlightPageState extends State<FlightPage> with WidgetsBindingObserver {
             backgroundColor: palette.background,
             bottomNavigationBar:
                 Column(mainAxisSize: MainAxisSize.min, children: [
+              if (widget.stale &&
+                  !widget.reconnecting &&
+                  widget.staleHint != null)
+                SafeArea(
+                  top: false,
+                  bottom: false,
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Text(widget.staleHint!,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodyMedium
+                            ?.copyWith(color: palette.ink)),
+                  ),
+                ),
               if (tab != _Tab.personal &&
                   person?.notice != null &&
                   !widget.stale)
@@ -227,15 +252,14 @@ class _FlightPageState extends State<FlightPage> with WidgetsBindingObserver {
                                 padding:
                                     const EdgeInsets.symmetric(horizontal: 8),
                                 child: Column(children: [
-                                  _Header(widget.live, widget.stale,
-                                      frame?.travel != null,
+                                  _Header(widget.live, frame?.travel != null,
                                       person:
                                           tab == _Tab.personal ? person : null,
                                       performance: tab == _Tab.performance
                                           ? monitor
                                           : null,
                                       preview: widget.preview,
-                                      reconnecting: widget.reconnecting),
+                                      status: _connectionStatus(palette)),
                                   Expanded(
                                       child: Opacity(
                                           opacity: widget.stale &&
@@ -252,18 +276,36 @@ class _FlightPageState extends State<FlightPage> with WidgetsBindingObserver {
         ));
   }
 
+  Widget _connectionStatus(_DashboardPalette palette) {
+    final label = widget.preview
+        ? '模拟中'
+        : widget.reconnecting
+            ? '重连中'
+            : widget.stale
+                ? '数据已过期'
+                : '实时';
+    final status = Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.circle,
+          color: widget.stale ? palette.muted : palette.liveDot, size: 10),
+      const SizedBox(width: 6),
+      Text(label,
+          style: palette.type(14,
+              color: widget.stale ? palette.muted : palette.live)),
+    ]);
+    if (widget.onManageConnection == null) return status;
+    return Tooltip(
+      message: '连接管理',
+      child: InkWell(
+        onTap: widget.onManageConnection,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(height: 48, child: status),
+      ),
+    );
+  }
+
   Widget _flightLayout(FlightTelemetry frame, FlightHistory history) {
     final palette = _DashboardPalette.of(context);
-    final metric = history.metric;
     final travel = frame.travel;
-    final speeds = travel?.speeds;
-    final showTravel = travel != null && travel.phase != QuantumPhase.cooldown;
-    final spots = showTravel
-        ? const <FlSpot>[]
-        : [
-            for (final (t, value) in history.window(_seconds))
-              value == null ? FlSpot.nullSpot : FlSpot(t, value)
-          ];
     return LayoutBuilder(builder: (context, size) {
       // Keep the instruments above system navigation on compact phones.
       // Shorter windows can scroll the same portrait layout.
@@ -276,66 +318,103 @@ class _FlightPageState extends State<FlightPage> with WidgetsBindingObserver {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
               child: Column(children: [
-                _Header(widget.live, widget.stale, travel != null,
-                    reconnecting: widget.reconnecting),
+                _Header(widget.live, travel != null,
+                    status: _connectionStatus(palette)),
                 Expanded(
                     child: Opacity(
                         opacity: widget.stale && !widget.reconnecting ? .45 : 1,
                         child: Column(children: [
                           SizedBox(
                             height: compact ? 36 : 44,
-                            child: _FlightStatus(palette, frame),
+                            child: _SourceCard(
+                                OverviewCard.status,
+                                _FlightStatus(palette, frame,
+                                    controls: _controls, simulate: _simulate)),
                           ),
                           gap,
                           Expanded(
-                              child: _Panel(
-                                  child: showTravel
-                                      ? _QuantumPanel(
-                                          palette, travel, frame.quantum)
-                                      : _chart(frame, metric, spots, h, gap))),
+                              child: _SourceCard(
+                                  OverviewCard.flightMain,
+                                  _FlightMain(frame, history, _seconds,
+                                      (s) => _view.update(range: s),
+                                      stale: widget.stale,
+                                      readingHeight:
+                                          (h * .095).clamp(48.0, 83.0),
+                                      gap: gap))),
                           gap,
                           SizedBox(
                               height: (h * .26).clamp(144.0, 218.0),
-                              child: _Panel(
-                                  child: speeds != null
-                                      ? _QuantumSpeedPanel(
-                                          speeds, travel!.meters != null)
-                                      : _ShieldMonitor(
-                                          palette,
-                                          frame,
-                                          metric != FlightMetric.speed,
-                                          _controls))),
+                              child: _SourceCard(
+                                  OverviewCard.instruments,
+                                  _flightInstruments(
+                                      palette, frame, history, _controls))),
                           gap,
                           SizedBox(
                               height: (h * .19).clamp(124.0, 166.0),
-                              child: _Panel(
-                                  child: _Resources(palette, frame, history))),
+                              child: _SourceCard(
+                                  OverviewCard.resources,
+                                  _Panel(
+                                      child: _Resources(
+                                          palette, frame, history)))),
                         ]))),
               ]),
             )),
       );
     });
   }
+}
 
-  Widget _chart(FlightTelemetry frame, FlightMetric metric, List<FlSpot> spots,
-          double height, Widget gap) =>
-      Column(children: [
-        SizedBox(
-          height: (height * .095).clamp(48.0, 83.0),
+class _FlightMain extends StatelessWidget {
+  const _FlightMain(this.frame, this.history, this.seconds, this.onRange,
+      {required this.stale,
+      this.readingHeight = 54,
+      this.gap = const SizedBox(height: 6)});
+  final FlightTelemetry frame;
+  final FlightHistory history;
+  final int seconds;
+  final ValueChanged<int> onRange;
+  final bool stale;
+  final double readingHeight;
+  final Widget gap;
+
+  @override
+  Widget build(BuildContext context) {
+    final travel = frame.travel;
+    if (travel != null && travel.phase != QuantumPhase.cooldown) {
+      return _Panel(
+          child: _QuantumPanel(
+              _DashboardPalette.of(context), travel, frame.quantum));
+    }
+    final spots = [
+      for (final (t, value) in history.window(seconds))
+        value == null ? FlSpot.nullSpot : FlSpot(t, value)
+    ];
+    return _Panel(
+        child: Column(children: [
+      SizedBox(
+          height: readingHeight,
           child: Row(children: [
-            Expanded(child: _MainReading(frame, metric)),
+            Expanded(child: _MainReading(frame, history.metric)),
             const SizedBox(width: 8),
-            Expanded(
-                child: _RangeSwitch(
-                    seconds: _seconds,
-                    onChanged: (s) => _view.update(range: s))),
-          ]),
-        ),
-        gap,
-        Expanded(child: _HistoryPlot(spots, _seconds)),
-        gap,
-        _BoostBar(frame.boost, stale: widget.stale),
-      ]);
+            Expanded(child: _RangeSwitch(seconds: seconds, onChanged: onRange)),
+          ])),
+      gap,
+      Expanded(child: _HistoryPlot(spots, seconds)),
+      gap,
+      _BoostBar(frame.boost, stale: stale),
+    ]));
+  }
+}
+
+Widget _flightInstruments(_DashboardPalette palette, FlightTelemetry frame,
+    FlightHistory history, SystemControls? controls) {
+  final travel = frame.travel;
+  final speeds = travel?.speeds;
+  return _Panel(
+      child: speeds != null
+          ? _QuantumSpeedPanel(speeds, travel!.meters != null)
+          : _ShieldMonitor(
+              palette, frame, history.metric != FlightMetric.speed, controls));
 }
 
 class _Panel extends StatelessWidget {
@@ -367,11 +446,8 @@ class _Panel extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header(this.live, this.stale, this.quantum,
-      {this.person,
-      this.performance,
-      required this.reconnecting,
-      bool? preview})
+  const _Header(this.live, this.quantum,
+      {this.person, this.performance, required this.status, bool? preview})
       : preview = preview ?? live == null;
   final PersonalReading? person;
   final bool preview;
@@ -391,8 +467,7 @@ class _Header extends StatelessWidget {
           : live?.mode ?? (quantum ? 'NAV' : 'SCM'));
   final bool quantum;
   final GameFlight? live;
-  final bool stale;
-  final bool reconnecting;
+  final Widget status;
 
   @override
   Widget build(BuildContext context) {
@@ -445,22 +520,7 @@ class _Header extends StatelessWidget {
                 child: FittedBox(
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerRight,
-                    child: Row(children: [
-                      Icon(Icons.circle,
-                          color: stale ? palette.muted : palette.liveDot,
-                          size: 10),
-                      const SizedBox(width: 6),
-                      Text(
-                          preview
-                              ? '模拟中'
-                              : reconnecting
-                                  ? '重连中'
-                                  : stale
-                                      ? '数据已过期'
-                                      : '实时',
-                          style: palette.type(14,
-                              color: stale ? palette.muted : palette.live)),
-                    ]))),
+                    child: status)),
           ])),
     );
   }
@@ -468,36 +528,47 @@ class _Header extends StatelessWidget {
 
 class _FlightStatus extends StatelessWidget {
   final _DashboardPalette palette;
-  const _FlightStatus(this.palette, this.frame);
+  const _FlightStatus(this.palette, this.frame, {this.controls, this.simulate});
   final FlightTelemetry frame;
+  final SystemControls? controls;
+  final void Function(SystemControl, bool)? simulate;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => controls == null
+      ? _panel()
+      : ListenableBuilder(listenable: controls!, builder: (_, __) => _panel());
+
+  Widget _panel() {
     final entries = [
-      _indicator(MaterialCommunityIcons.crosshairs_gps, '耦合', frame.coupled),
-      _indicator(Icons.speed, '巡航', frame.cruise),
-      _deployment(MaterialCommunityIcons.airplane_landing, '起落架', frame.gear),
-      _deployment(MaterialCommunityIcons.fan, 'VTOL', frame.vtol),
+      _indicator(SystemControl.coupled, MaterialCommunityIcons.crosshairs_gps,
+          '耦合', frame.coupled),
+      _indicator(SystemControl.cruise, Icons.speed, '巡航', frame.cruise),
+      _deployment(SystemControl.gear, MaterialCommunityIcons.airplane_landing,
+          '起落架', frame.gear),
+      _deployment(
+          SystemControl.vtol, MaterialCommunityIcons.fan, 'VTOL', frame.vtol),
     ];
     return _Panel(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      child: Row(children: [
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (final entry in entries) ...[
           if (entry != entries.first)
             VerticalDivider(
-                width: 1, indent: 8, endIndent: 8, color: palette.line),
+                width: 1, indent: 12, endIndent: 12, color: palette.line),
           Expanded(child: entry),
         ],
       ]),
     );
   }
 
-  Widget _deployment(IconData icon, String label, Deployment? state) =>
-      _indicator(
-          icon, label, state == null ? null : state == Deployment.deployed,
+  Widget _deployment(SystemControl control, IconData icon, String label,
+          Deployment? state) =>
+      _indicator(control, icon, label,
+          state == null ? null : state == Deployment.deployed,
           detail: state?.label ?? '不可用', moving: state?.moving ?? false);
 
-  Widget _indicator(IconData icon, String label, bool? active,
+  Widget _indicator(
+      SystemControl control, IconData icon, String label, bool? active,
       {String? detail, bool moving = false}) {
     final color = moving
         ? palette.gaugeWarning
@@ -507,24 +578,38 @@ class _FlightStatus extends StatelessWidget {
                 ? palette.muted
                 : palette.disabled;
     final status = detail ??
-        (active == null
-            ? '不可用'
-            : active
-                ? '已开启'
-                : '已关闭');
-    return Tooltip(
-      message: '$label · $status',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 5),
-        child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(children: [
-              Icon(icon, size: 20, color: color),
-              const SizedBox(width: 6),
-              Text(label, style: palette.type(15, color: color)),
-            ])),
-      ),
-    );
+        switch (frame.systems?.assists[control.assist]) {
+          SwitchState.standby => '待生效',
+          SwitchState.activeOnly => '仍在生效',
+          SwitchState.on => '已开启',
+          SwitchState.off => '已关闭',
+          null => '不可用',
+        };
+    return _systemToggle(
+        control,
+        frame.systems,
+        controls,
+        simulate,
+        (enabled, busy) => Tooltip(
+              triggerMode: enabled || busy
+                  ? TooltipTriggerMode.manual
+                  : TooltipTriggerMode.tap,
+              message: '$label · $status',
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(children: [
+                      if (busy && !moving)
+                        const SizedBox.square(
+                            dimension: 20, child: Center(child: _Working()))
+                      else
+                        Icon(icon, size: 20, color: color),
+                      const SizedBox(width: 6),
+                      Text(label, style: palette.type(15, color: color)),
+                    ])),
+              ),
+            ));
   }
 }
 
@@ -557,8 +642,7 @@ class _QuantumPanel extends StatelessWidget {
       ),
       SizedBox(
           width: 52,
-          child: Text(
-              displayed == null ? '--' : '${(displayed * 100).round()}%',
+          child: Text(displayed == null ? '—' : '${(displayed * 100).round()}%',
               textAlign: TextAlign.right,
               textScaler: TextScaler.noScaling,
               style: palette.type(15))),
@@ -609,8 +693,8 @@ class _QuantumPanel extends StatelessWidget {
               const SizedBox(width: 5),
               Expanded(
                   child: Tooltip(
-                message: reading.destination ?? '暂无目的地数据',
-                child: Text(reading.destination ?? '--',
+                message: reading.destination ?? '',
+                child: Text(reading.destination ?? '—',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textScaler: TextScaler.noScaling,
@@ -691,18 +775,19 @@ class _QuantumSpeedPanel extends StatelessWidget {
                       if (fraction != null)
                         Text('${fraction.toStringAsFixed(3)} c   ',
                             style: palette.type(14, color: palette.muted)),
-                      Text(speed == null ? '--' : speed.toStringAsFixed(2),
+                      Text(speed == null ? '—' : speed.toStringAsFixed(2),
                           style: palette.type(21,
                               color: palette.accent, weight: FontWeight.w800)),
-                      Text(' Mm/s',
-                          style: palette.type(14, color: palette.muted)),
+                      if (speed != null)
+                        Text(' Mm/s',
+                            style: palette.type(14, color: palette.muted)),
                     ]))),
           ])),
       const SizedBox(height: 6),
       Expanded(
           child: spots.isEmpty
               ? Center(
-                  child: Text(hasDistance ? '正在采样…' : '等待剩余距离数据',
+                  child: Text(hasDistance ? '正在采样…' : '等待数据',
                       style: palette.type(14, color: palette.muted)))
               : _HistoryPlot(spots, history.seconds)),
     ]);
@@ -735,7 +820,7 @@ class _MainReading extends StatelessWidget {
         Text.rich(
             TextSpan(
                 text: value == null
-                    ? '--'
+                    ? '—'
                     : height && value.abs() < 10
                         ? value.toStringAsFixed(1)
                         : '${value.round()}',
@@ -796,16 +881,25 @@ class _RangeSwitch extends StatelessWidget {
 }
 
 // Keep the scale useful for both the last few meters and cruising speed.
-double _gridStep(double peak) {
-  final target = math.max(1.0, peak * 1.05 / 3);
+double _gridStep(double peak, {bool fractional = false}) {
+  final target =
+      math.max(fractional && peak > 0 ? 1e-10 : 1.0, peak * 1.05 / 3);
   final scale = math.pow(10, (math.log(target) / math.ln10).floor()).toDouble();
   return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
-      .map((n) => (n * scale).ceilToDouble())
+      .map((n) => fractional ? n * scale : (n * scale).ceilToDouble())
       .firstWhere((step) => step >= target);
 }
 
 class _HistoryPlot extends StatelessWidget {
-  const _HistoryPlot(this.spots, this.seconds);
+  const _HistoryPlot(this.spots, this.seconds,
+      {this.other = const [],
+      this.cursor,
+      this.onInspect,
+      this.percent = false});
+  final List<(List<FlSpot>, Color)> other;
+  final double? cursor;
+  final ValueChanged<double?>? onInspect;
+  final bool percent;
   final List<FlSpot> spots;
   final int seconds;
 
@@ -813,19 +907,50 @@ class _HistoryPlot extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = _DashboardPalette.of(context);
     double low = 0, high = 0;
-    for (final spot in spots) {
+    final lines = [
+      (spots, other.isEmpty ? palette.curve : palette.accent),
+      ...other
+    ];
+    for (final spot in lines.expand((l) => l.$1)) {
       if (spot == FlSpot.nullSpot) continue;
       low = math.min(low, spot.y);
       high = math.max(high, spot.y);
     }
-    final step = _gridStep(high - low);
+    final step = percent
+        ? 25.0
+        : _gridStep(high - low,
+            fractional: onInspect != null && high - low < 10);
+    final precision = math.max(0, -(math.log(step) / math.ln10).floor());
+    final scaled = step * math.pow(10, precision);
+    final digits =
+        (scaled - scaled.round()).abs() < 1e-8 ? precision : precision + 1;
+    final left = onInspect == null
+        ? (step >= 350 ? 54.0 : 32.0)
+        : step >= 1e5 || digits > 3
+            ? 64.0
+            : step >= 350 || digits > 1
+                ? 54.0
+                : 36.0;
+    String axisLabel(double value) {
+      if (onInspect == null) return value.toStringAsFixed(0);
+      if (value == 0) return '0';
+      if (value.abs() >= 1e9) return '${(value / 1e9).toStringAsFixed(1)}G';
+      if (value.abs() >= 1e6) return '${(value / 1e6).toStringAsFixed(1)}M';
+      if (value.abs() >= 1e5) return '${(value / 1e3).toStringAsFixed(0)}k';
+      return digits > 5
+          ? value.toStringAsExponential(1)
+          : value.toStringAsFixed(digits);
+    }
+
     final minY = (low / step).floor() * step;
-    final maxY = math.max(minY + step * 3, (high / step).ceil() * step);
+    final maxY = percent
+        ? 100.0
+        : math.max(minY + step * 3, (high / step).ceil() * step);
     final label =
         palette.type(13, color: palette.muted, weight: FontWeight.w500);
     const hidden = AxisTitles(sideTitles: SideTitles(showTitles: false));
     final axis = BorderSide(color: palette.axis);
-    return Padding(
+    final plot = Padding(
       padding: const EdgeInsets.only(right: 4, top: 4),
       child: LineChart(
           LineChartData(
@@ -852,12 +977,12 @@ class _HistoryPlot extends StatelessWidget {
               leftTitles: AxisTitles(
                   sideTitles: SideTitles(
                 showTitles: true,
-                reservedSize: step >= 350 ? 54 : 32,
+                reservedSize: left,
                 interval: step,
                 getTitlesWidget: (v, meta) => SideTitleWidget(
                   meta: meta,
                   space: 5,
-                  child: Text(v.toStringAsFixed(0),
+                  child: Text(axisLabel(v),
                       style: label, textScaler: TextScaler.noScaling),
                 ),
               )),
@@ -872,42 +997,68 @@ class _HistoryPlot extends StatelessWidget {
                   child: Transform.translate(
                     offset: Offset(v == seconds ? -10 : 0, 0),
                     child: Text(
-                        v == seconds ? '现在' : '−${seconds - v.round()}s',
+                        v == seconds ? '现在' : '-${seconds - v.round()}s',
                         style: label,
                         textScaler: TextScaler.noScaling),
                   ),
                 ),
               )),
             ),
+            extraLinesData: ExtraLinesData(verticalLines: [
+              if (cursor != null)
+                VerticalLine(
+                    x: cursor!,
+                    color: palette.ink,
+                    strokeWidth: 1.2,
+                    dashArray: [4, 3])
+            ]),
             lineBarsData: [
-              LineChartBarData(
-                spots: spots,
-                color: palette.curve,
-                barWidth: 2.5,
-                isStrokeCapRound: true,
-                isStrokeJoinRound: true,
-                belowBarData: BarAreaData(
-                    show: true,
-                    gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          palette.curve.withValues(alpha: .35),
-                          palette.curve.withValues(alpha: .04)
-                        ])),
-                dotData: FlDotData(
-                  checkToShowDot: (point, _) => point.x == seconds,
-                  getDotPainter: (_, __, ___, ____) => FlDotCirclePainter(
-                      radius: 3.3,
-                      color: palette.curve,
-                      strokeWidth: 3,
-                      strokeColor: palette.curve.withValues(alpha: .27)),
-                ),
-              ),
+              for (final (points, color) in lines)
+                if (points.any((p) => p != FlSpot.nullSpot))
+                  LineChartBarData(
+                    spots: points,
+                    color: color,
+                    barWidth: 2.5,
+                    isStrokeCapRound: true,
+                    isStrokeJoinRound: true,
+                    belowBarData: BarAreaData(
+                        show: other.isEmpty,
+                        gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              color.withValues(alpha: .35),
+                              color.withValues(alpha: .04)
+                            ])),
+                    dotData: FlDotData(
+                      checkToShowDot: (point, _) => onInspect == null
+                          ? point.x == seconds
+                          : point == points.last && point.x >= seconds - 1,
+                      getDotPainter: (_, __, ___, ____) => FlDotCirclePainter(
+                          radius: 3.3,
+                          color: color,
+                          strokeWidth: 3,
+                          strokeColor: color.withValues(alpha: .27)),
+                    ),
+                  ),
             ],
           ),
           duration: Duration.zero),
     );
+    if (onInspect == null) return plot;
+    return LayoutBuilder(builder: (_, bounds) {
+      void inspect(Offset at) =>
+          onInspect!(((at.dx - left) / math.max(1, bounds.maxWidth - left - 4))
+                  .clamp(0.0, 1.0) *
+              seconds);
+      return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPressStart: (d) => inspect(d.localPosition),
+          onLongPressMoveUpdate: (d) => inspect(d.localPosition),
+          onLongPressEnd: (_) => onInspect!(null),
+          onLongPressCancel: () => onInspect!(null),
+          child: plot);
+    });
   }
 }
 
@@ -978,7 +1129,7 @@ class _BoostBarState extends State<_BoostBar>
     };
     final value = reading == null ? '—' : _percent(reading.displayedRatio);
     final explanation = reading == null
-        ? '暂无加力数据'
+        ? ''
         : '推力输出 ${_percent(reading.output)} · 剩余储量 ${_percent(reading.reserves)}';
     return Tooltip(
       message: explanation,
@@ -1088,7 +1239,7 @@ class _ShieldMonitor extends StatelessWidget {
                   (
                     Icons.speed,
                     '航速',
-                    frame.speed == null ? '--' : '${frame.speed!.round()} m/s'
+                    frame.speed == null ? '—' : '${frame.speed!.round()} m/s'
                   )
                 else
                   (
@@ -1121,8 +1272,11 @@ class _ShieldMonitor extends StatelessWidget {
                                   child: Material(
                                       type: MaterialType.transparency,
                                       child: InkWell(
-                                          onTap: controls!
-                                                  .busy(QuickAction.reset)
+                                          splashFactory:
+                                              InkRipple.splashFactory,
+                                          overlayColor:
+                                              _commandOverlay(palette.accent),
+                                          onTap: controls!.busy(QuickAction.reset)
                                               ? null
                                               : () => _showCommandResult(
                                                   context,
@@ -1181,7 +1335,24 @@ class _ShieldMonitor extends StatelessWidget {
 Widget _shieldFaces(_DashboardPalette palette, FlightTelemetry frame) {
   if (frame.shields != null) return _ShieldDiagram(palette, frame.shields!);
   final faces = frame.partialFaces;
-  final total = frame.shieldTotal;
+  final level = faces.firstOrNull ?? frame.shieldTotal;
+  if (faces.length != 2 && level != null) {
+    final percent = (level * 100).round();
+    final condition = ShieldCondition.fromPercent(percent);
+    return Center(
+        child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              _shieldRing(_ShieldArcs.single(palette, level)),
+              const SizedBox(height: 6),
+              Text('$percent%',
+                  semanticsLabel: '护盾余量 $percent%',
+                  style: palette.type(20,
+                      color: condition == ShieldCondition.normal
+                          ? palette.ink
+                          : palette.shield(condition))),
+            ])));
+  }
   return Center(
       child: FittedBox(
           fit: BoxFit.scaleDown,
@@ -1195,14 +1366,19 @@ Widget _shieldFaces(_DashboardPalette palette, FlightTelemetry frame) {
                   Text('${i == 0 ? "前" : "后"}  ${(faces[i] * 100).round()}%',
                       style: palette.type(20))
               else
-                Text(
-                    total == null
-                        ? '—'
-                        : '${((faces.firstOrNull ?? total) * 100).round()}%',
-                    style: palette.type(26)),
+                Text('—', style: palette.type(26)),
             ],
           )));
 }
+
+Widget _shieldRing(_ShieldArcs arcs) => CustomPaint(
+    painter: arcs,
+    child: SizedBox.square(
+        dimension: 104,
+        child: Stack(alignment: Alignment.center, children: [
+          Icon(Feather.shield, size: 44, color: arcs.palette.accent),
+          Icon(Icons.bolt_rounded, size: 23, color: arcs.palette.accent),
+        ])));
 
 class _ShieldDiagram extends StatelessWidget {
   final _DashboardPalette palette;
@@ -1234,12 +1410,7 @@ class _ShieldDiagram extends StatelessWidget {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                CustomPaint(
-                  size: const Size.square(104),
-                  painter: _ShieldArcs(palette, levels),
-                ),
-                Icon(Feather.shield, size: 44, color: palette.accent),
-                Icon(Icons.bolt_rounded, size: 23, color: palette.accent),
+                _shieldRing(_ShieldArcs(palette, levels)),
                 _label(ShieldSide.front, Alignment.topCenter),
                 _label(ShieldSide.rear, Alignment.bottomCenter),
                 _label(ShieldSide.left, Alignment.centerLeft, stacked: true),
@@ -1251,8 +1422,10 @@ class _ShieldDiagram extends StatelessWidget {
 
 class _ShieldArcs extends CustomPainter {
   final _DashboardPalette palette;
-  const _ShieldArcs(this.palette, this.levels);
-  final ShieldLevels levels;
+  const _ShieldArcs(this.palette, ShieldLevels this.levels) : single = null;
+  const _ShieldArcs.single(this.palette, double this.single) : levels = null;
+  final ShieldLevels? levels;
+  final double? single;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1261,6 +1434,21 @@ class _ShieldArcs extends CustomPainter {
       ..strokeWidth = 8
       ..strokeCap = StrokeCap.round;
     final bounds = (Offset.zero & size).deflate(pen.strokeWidth / 2);
+    final faces = levels;
+    if (faces == null) {
+      final level = single!;
+      final color =
+          palette.shield(ShieldCondition.fromPercent((level * 100).round()));
+      canvas.drawCircle(bounds.center, bounds.width / 2,
+          pen..color = level == 1 ? color : palette.line);
+      if (level > 0 && level < 1) {
+        // As with the front shield, the arc recedes equally on both sides.
+        final sweep = 2 * math.pi * level;
+        canvas.drawArc(
+            bounds, -math.pi / 2 - sweep / 2, sweep, false, pen..color = color);
+      }
+      return;
+    }
     const sweep = math.pi * .41;
     for (final side in ShieldSide.values) {
       final center = switch (side) {
@@ -1271,17 +1459,19 @@ class _ShieldArcs extends CustomPainter {
       };
       canvas.drawArc(
           bounds, center - sweep / 2, sweep, false, pen..color = palette.line);
-      final filled = sweep * levels[side];
+      final filled = sweep * faces[side];
       if (filled > 0) {
         canvas.drawArc(bounds, center - filled / 2, filled, false,
-            pen..color = palette.shield(levels.condition(side)));
+            pen..color = palette.shield(faces.condition(side)));
       }
     }
   }
 
   @override
   bool shouldRepaint(_ShieldArcs oldDelegate) =>
-      palette != oldDelegate.palette || levels != oldDelegate.levels;
+      palette != oldDelegate.palette ||
+      levels != oldDelegate.levels ||
+      single != oldDelegate.single;
 }
 
 String _durationText(int s) {
@@ -1427,7 +1617,6 @@ class _FlightTabs extends StatelessWidget {
     };
     final available = _available(tab);
     final chosen = selected == tab;
-    final center = tab == _Tab.overview;
     final color = chosen
         ? active
         : available
@@ -1451,17 +1640,13 @@ class _FlightTabs extends StatelessWidget {
                     duration: const Duration(milliseconds: 150),
                     alignment:
                         chosen ? const Alignment(0, -.55) : Alignment.center,
-                    child: center
+                    child: chosen && tab == _Tab.overview
                         ? Transform.translate(
                             offset: const Offset(0, -5),
                             child: DecoratedBox(
                                 decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: chosen
-                                        ? active
-                                        : palette.isDark
-                                            ? active.withValues(alpha: .15)
-                                            : const Color(0xffe4f3ff),
+                                    color: active,
                                     boxShadow: [
                                       BoxShadow(
                                           color: palette.shadow,
@@ -1470,11 +1655,8 @@ class _FlightTabs extends StatelessWidget {
                                     ]),
                                 child: Padding(
                                     padding: const EdgeInsets.all(7),
-                                    child: Icon(chosen ? filled : outline,
-                                        size: 23,
-                                        color: chosen
-                                            ? colors.onPrimary
-                                            : active))))
+                                    child: Icon(filled,
+                                        size: 23, color: colors.onPrimary))))
                         : Icon(chosen ? filled : outline, color: color)),
                 Align(
                     alignment: const Alignment(0, .83),

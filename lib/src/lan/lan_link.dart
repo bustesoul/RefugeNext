@@ -94,6 +94,8 @@ class LanLink extends ChangeNotifier {
   String _pin = '', _token = '', _nonce = '', _commit = '';
   bool _paused = false;
   bool _approved = false, _dialing = false, _closed = false;
+  // A saved pair may belong to a different peer than this socket.
+  bool _resuming = false;
   Packet? _pair;
   bool get paired => _pair != null;
   ValueChanged<Packet>? onData;
@@ -108,7 +110,7 @@ class LanLink extends ChangeNotifier {
 
   int get _utc => DateTime.now().millisecondsSinceEpoch;
   String get invitation {
-    if (!desktop || !active || paired || addresses.isEmpty) return '';
+    if (!desktop || !active || _socket != null || addresses.isEmpty) return '';
     if (_utc >= _expires) {
       _invite = _secret().substring(0, 22);
       _expires = _utc + 120000;
@@ -130,7 +132,7 @@ class LanLink extends ChangeNotifier {
       final q = jsonDecode(data) as Packet;
       if (q['refuge'] != _protocol) return '请扫描相同版本的避难所配对码';
       final until = q['until'] as int;
-      if (until < _utc || until > _utc + 180000) return '二维码已过期，请核对时间后重新扫码';
+      if (until < _utc || until > _utc + 180000) return '二维码已过期';
       final ips = List<String>.from(q['ips']);
       if (ips.isEmpty ||
           ips.length > 12 ||
@@ -139,7 +141,6 @@ class LanLink extends ChangeNotifier {
           (q['pc'] as String).length != 16) {
         return '无效的配对地址';
       }
-      if (paired && _pair!['pc'] != q['pc']) return '请先解除原配对';
       _targets = ips..sort((a, b) => _priority(a).compareTo(_priority(b)));
       _cursor = 0;
       _ticket = q['invite'];
@@ -263,7 +264,8 @@ class LanLink extends ChangeNotifier {
             udp.close();
             return;
           }
-          udp.broadcastEnabled = true;
+          // Only the PC advertises. iOS pairs by QR and sends unicast joins.
+          if (desktop) udp.broadcastEnabled = true;
           _udp.add(udp);
           udp.listen((event) {
             if (event != RawSocketEvent.read) return;
@@ -276,13 +278,13 @@ class LanLink extends ChangeNotifier {
       }
       if (_closed) return;
       if (_udp.isEmpty) throw const SocketException('no UDP');
-      status = desktop ? '等待手机选择这台电脑' : '正在寻找电脑';
+      status = desktop ? '等待手机连接' : '手机互联';
       _advertise = Timer.periodic(const Duration(seconds: 1), (_) => _beacon());
       _beacon();
       _update();
-    } catch (e) {
+    } catch (_) {
       _shutdown();
-      status = '启动失败 · ${e.runtimeType}，请检查局域网后重试';
+      status = '互联启动失败';
       _update();
     }
   }
@@ -299,7 +301,7 @@ class LanLink extends ChangeNotifier {
     if (_ticket.isNotEmpty && _utc > _expires) {
       _clearInvite();
       target = '';
-      status = '二维码已过期，请重新扫描';
+      status = '二维码已过期';
     }
     if (_targets.isNotEmpty) {
       target = _targets[_cursor++ % _targets.length];
@@ -340,6 +342,7 @@ class LanLink extends ChangeNotifier {
       if (_seen.length < 16 || _seen.containsKey(ip)) {
         _seen[ip] = (host: host, time: _now);
       }
+      // The host ID is a routing hint for DHCP changes, not a login check.
       if (!_paused &&
           _auto &&
           paired &&
@@ -372,24 +375,24 @@ class LanLink extends ChangeNotifier {
       const limit = Duration(seconds: 3);
       final tcp = await Socket.connect(ip, _tlsPort,
           sourceAddress: source, timeout: limit);
+      // Phones use self-signed certificates. An unknown certificate can
+      // enter the pairing screen, but cannot resume the saved session.
       final tls = SecureSocket.secure(tcp,
           host: ip,
           context: SecurityContext(withTrustedRoots: false),
-          onBadCertificate: (c) =>
-              !paired || sha256.convert(c.der).toString() == _pair!['pin']);
+          onBadCertificate: (_) => _allowed(ip));
       final s = await tls.timeout(limit, onTimeout: () {
         tls.then((lateSocket) => lateSocket.destroy()).ignore();
         throw TimeoutException('TLS');
       });
-      final digest = sha256.convert(s.peerCertificate!.der).toString();
-      if (_closed || _socket != null || paired && digest != _pair!['pin']) {
+      if (_closed || _socket != null) {
         s.destroy();
         return;
       }
-      _pin = digest;
+      _pin = sha256.convert(s.peerCertificate!.der).toString();
       _attach(s);
     } catch (_) {
-      status = '连接失败，请检查地址和配对记录';
+      status = '连接失败';
       _update();
     } finally {
       _dialing = false;
@@ -421,19 +424,22 @@ class LanLink extends ChangeNotifier {
         _drop('收到无效数据');
       }
     }, onDone: () {
-      if (_socket == socket) _drop('连接中断，正在重连');
+      if (_socket == socket) _drop('正在重连');
     }, onError: (Object _) {
-      if (_socket == socket) _drop('连接中断，正在重连');
+      if (_socket == socket) _drop('正在重连');
     });
-    if (desktop) {
-      _token = _pair?['token'] ?? _secret();
-      _send('hello', {
-        'v': _protocol,
-        'pc': _hostId,
-        'commit': _digest(_token),
-        'resume': paired
-      });
-    }
+    if (desktop) _hello(resume: _pair?['pin'] == _pin);
+  }
+
+  void _hello({required bool resume}) {
+    _resuming = resume;
+    _token = resume ? _pair!['token'] as String : _secret();
+    _send('hello', {
+      'v': _protocol,
+      'pc': _hostId,
+      'commit': _digest(_token),
+      'resume': resume
+    });
   }
 
   void _send(String type, Packet fields) {
@@ -450,7 +456,7 @@ class LanLink extends ChangeNotifier {
     if (kind == 'reject' || kind == 'leave') {
       _paused = true;
       target = '';
-      _drop(kind == 'reject' ? '配对被拒绝，请检查两端配对记录' : '对方已断开');
+      _drop(kind == 'reject' ? '配对失败' : '对方已断开');
       return;
     }
     if (connected) {
@@ -462,20 +468,25 @@ class LanLink extends ChangeNotifier {
       return;
     }
     if (kind == 'hello' && !desktop && _nonce.isEmpty) {
-      if (p['v'] != _protocol || (paired && _pair!['pc'] != p['pc'])) {
+      if (p['v'] != _protocol) {
         reject();
-        status = '电脑或版本不匹配，请核对两端配对记录';
+        status = '互联版本不匹配，请更新两端应用';
         _update();
         return;
       }
       _hostId = p['pc'] as String;
-      if (paired != p['resume']) {
-        reject();
+      _resuming = p['resume'] as bool;
+      _commit = p['commit'] as String;
+      if (_resuming && (!paired || _digest(_pair!['token']) != _commit)) {
+        // The phone may have forgotten this PC or paired with another one.
+        // Ask for a fresh commitment before sending our challenge.
+        _send('pair', {});
         return;
       }
-      _commit = p['commit'] as String;
       _nonce = _secret();
       _send('challenge', {'nonce': _nonce, 'v': _protocol, 'invite': _ticket});
+    } else if (kind == 'pair' && desktop && _resuming && _nonce.isEmpty) {
+      _hello(resume: false);
     } else if (kind == 'challenge' && desktop && _nonce.isEmpty) {
       if (p['v'] != _protocol ||
           p['invite'] != '' && (p['invite'] != _invite || _utc >= _expires)) {
@@ -483,13 +494,13 @@ class LanLink extends ChangeNotifier {
         return;
       }
       _nonce = p['nonce'] as String;
-      if (paired) {
+      if (_resuming) {
         _send('auth', {'proof': _proof()});
       } else {
         _send('reveal', {'token': _token});
         _showCode();
       }
-    } else if (kind == 'auth' && !desktop && paired && _nonce.isNotEmpty) {
+    } else if (kind == 'auth' && !desktop && _resuming && _nonce.isNotEmpty) {
       _token = _pair!['token'];
       if (p['proof'] != _proof()) {
         reject();
@@ -497,11 +508,11 @@ class LanLink extends ChangeNotifier {
       }
       _send('ready', {});
       _online();
-    } else if (kind == 'ready' && desktop && paired && _nonce.isNotEmpty) {
+    } else if (kind == 'ready' && desktop && _resuming && _nonce.isNotEmpty) {
       _online();
     } else if (kind == 'reveal' &&
         !desktop &&
-        !paired &&
+        !_resuming &&
         _nonce.isNotEmpty &&
         code.isEmpty) {
       _token = p['token'] as String;
@@ -562,8 +573,9 @@ class LanLink extends ChangeNotifier {
     _seen.clear();
     _auto = true;
     if (desktop) target = '';
-    if (_pair!['ip'] != peer) {
+    if (_pair!['ip'] != peer || _pair!['pc'] != _hostId) {
       _pair!['ip'] = peer;
+      _pair!['pc'] = _hostId;
       _save();
     }
     connected = true;
@@ -574,7 +586,7 @@ class LanLink extends ChangeNotifier {
     metrics = LanMetrics(desktop, _send);
     _heartbeat = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_now - _lastPacket > 5000) {
-        _drop('心跳超时，正在重连');
+        _drop('正在重连');
         return;
       }
       metrics.ping();
@@ -593,7 +605,7 @@ class LanLink extends ChangeNotifier {
     });
   }
 
-  void interrupt() => _drop('连接中断，正在重连');
+  void interrupt() => _drop('正在重连');
 
   void reject() {
     _paused = true;
@@ -607,12 +619,12 @@ class LanLink extends ChangeNotifier {
     try {
       await _store.delete(key: _key);
     } catch (_) {
-      status = '无法删除配对记录，请重试';
+      status = '解除配对失败';
       _update();
       return;
     }
     _pair = null;
-    status = '已解除配对，请在另一端也解除';
+    status = '已解除本机配对';
     _update();
   }
 
@@ -636,7 +648,7 @@ class LanLink extends ChangeNotifier {
     } else {
       s?.destroy();
     }
-    connected = accepted = _approved = false;
+    connected = accepted = _approved = _resuming = false;
     _token = _nonce = _commit = code = peer = '';
     status = reason;
     _update();

@@ -3,6 +3,7 @@ import 'package:fixnum/fixnum.dart';
 import 'package:refuge_next/src/lan/dashboard_sync.dart';
 import 'package:refuge_next/src/lan/config.dart';
 import 'package:refuge_next/src/lan/dashboard_view.dart';
+import 'package:refuge_next/src/lan/flight_telemetry.dart' show Reading;
 import 'package:refuge_next/src/lan/game_connection.dart';
 import 'package:refuge_next/src/lan/performance_telemetry.dart';
 import 'package:refuge_next/src/lan/sc/telemetry.pb.dart';
@@ -117,16 +118,161 @@ void main() {
     expect(pc.reconnectMs, isNull);
     expect(phone.reconnectMs, isNull);
     await phone.forget();
+    expect(phone.status, '已解除本机配对');
     await until(() => !pc.connected, pc, phone);
+    expect(pc.paired, isTrue);
+    expect(pc.invitation, isNotEmpty);
     phone.select('127.0.0.1');
-    await until(
-        () => phone.status.contains('被拒绝') || phone.status.contains('已拒绝'),
-        pc,
-        phone);
+    await until(() => phone.code.isNotEmpty, pc, phone);
+    expect(phone.code, pc.code);
     expect(phone.connected || pc.connected, isFalse);
-    expect(phone.code, isEmpty);
-    await pc.forget();
+    phone.confirm();
+    pc.confirm();
+    await until(() => phone.connected && pc.connected, pc, phone);
+    expect(pc.invitation, isEmpty);
   });
+
+  for (final newPhone in [false, true]) {
+    test(
+        newPhone
+            ? 'another phone can scan a paired desktop and replace the pairing'
+            : 'returning from a different desktop requests a fresh code',
+        () async {
+      const store = FlutterSecureStorage();
+      const pcKey = '${LanLink.storagePrefix}_pc';
+      const phoneKey = '${LanLink.storagePrefix}_phone';
+      FlutterSecureStorage.setMockInitialValues({});
+      final pc = LanLink(desktop: true, loopback: true);
+      final first = LanLink(desktop: false, loopback: true);
+      addTearDown(pc.dispose);
+      await pc.start();
+      await first.start();
+      first.select('127.0.0.1');
+      await until(() => first.code.isNotEmpty, pc, first);
+      first.confirm();
+      pc.confirm();
+      await until(() => first.connected && pc.connected, pc, first);
+      final oldPc = (await store.read(key: pcKey))!;
+      final oldPhone = jsonDecode((await store.read(key: phoneKey))!) as Packet;
+      first.dispose();
+      await until(() => !pc.connected, pc, first);
+      if (newPhone) {
+        await store.delete(key: phoneKey);
+        await store.delete(key: '${phoneKey}_identity');
+      } else {
+        await store.write(
+            key: phoneKey,
+            value: jsonEncode({
+              ...oldPhone,
+              'pc': 'another-desktop',
+              'token': 'another pairing',
+            }));
+      }
+      final previous = await store.read(key: phoneKey);
+      final phone = LanLink(desktop: false, loopback: true);
+      addTearDown(phone.dispose);
+      await phone.start();
+      if (newPhone) expect(phone.scan(pc.invitation), isNull);
+      await until(() => phone.code.isNotEmpty, pc, phone);
+      expect(pc.code, matches(RegExp(r'^\d{6}$')));
+      expect(phone.code, pc.code);
+      expect(pc.invitation, isEmpty);
+      pc.confirm();
+      expect(pc.connected || phone.connected, isFalse);
+      phone.reject();
+      await until(() => pc.code.isEmpty, pc, phone);
+      expect(await store.read(key: pcKey), oldPc);
+      expect(await store.read(key: phoneKey), previous);
+      expect(pc.invitation, isNotEmpty);
+
+      phone.select('127.0.0.1');
+      await until(() => phone.code.isNotEmpty, pc, phone);
+      expect(phone.code, pc.code);
+      phone.confirm();
+      expect(pc.connected || phone.connected, isFalse);
+      pc.confirm();
+      await until(() => phone.connected && pc.connected, pc, phone);
+      final saved = jsonDecode((await store.read(key: pcKey))!) as Packet;
+      expect(saved['token'], isNot(oldPhone['token']));
+      expect(saved['pin'] != oldPhone['pin'], newPhone);
+      expect(jsonDecode((await store.read(key: phoneKey))!)['token'],
+          saved['token']);
+      pc.interrupt();
+      await until(() => phone.connected && pc.connected, pc, phone);
+      expect(phone.code, isEmpty);
+      expect(pc.code, isEmpty);
+    });
+  }
+
+  test('a saved phone can pair with a fresh desktop at the remembered IP',
+      () async {
+    const store = FlutterSecureStorage();
+    const key = '${LanLink.storagePrefix}_phone';
+    final oldPair = jsonEncode({
+      'ip': '127.0.0.1',
+      'pc': 'previousComputer',
+      'token': 'previous token',
+    });
+    FlutterSecureStorage.setMockInitialValues({key: oldPair});
+    final pc = LanLink(desktop: true, loopback: true);
+    final phone = LanLink(desktop: false, loopback: true);
+    addTearDown(pc.dispose);
+    addTearDown(phone.dispose);
+    await phone.start();
+    await pc.start();
+    await until(() => phone.code.isNotEmpty, pc, phone);
+    expect(phone.code, pc.code);
+    expect(phone.connected, isFalse);
+    phone.reject();
+    await until(() => pc.code.isEmpty, pc, phone);
+    expect(await store.read(key: key), oldPair);
+
+    final qr = pc.invitation;
+    expect(phone.scan(qr), isNull);
+    await until(() => phone.code.isNotEmpty, pc, phone);
+    expect(phone.code, pc.code);
+    phone.confirm();
+    expect(await store.read(key: key), oldPair);
+    pc.confirm();
+    await until(() => phone.connected && pc.connected, pc, phone);
+    final saved = jsonDecode((await store.read(key: key))!) as Packet;
+    expect(saved['pc'], jsonDecode(qr)['pc']);
+    expect(saved['token'], isNot('previous token'));
+    phone.interrupt();
+    await until(() => phone.connected && pc.connected, pc, phone);
+    expect(phone.code, isEmpty);
+  });
+
+  test('changing only the desktop ID does not prevent automatic reconnect',
+      () async {
+    const store = FlutterSecureStorage();
+    const key = '${LanLink.storagePrefix}_phone';
+    FlutterSecureStorage.setMockInitialValues({});
+    final pc = LanLink(desktop: true, loopback: true);
+    final phone = LanLink(desktop: false, loopback: true);
+    addTearDown(pc.dispose);
+
+    await phone.start();
+    await pc.start();
+    phone.select('127.0.0.1');
+    await until(() => phone.code.isNotEmpty, pc, phone);
+    phone.confirm();
+    pc.confirm();
+    await until(() => phone.connected && pc.connected, pc, phone);
+    final saved = jsonDecode((await store.read(key: key))!) as Packet;
+    phone.dispose();
+    await until(() => !pc.connected, pc, phone);
+    await store.write(
+        key: key, value: jsonEncode({...saved, 'pc': 'previousComputer'}));
+    // Simulate the phone returning to the foreground with a stale ID.
+    final resumed = LanLink(desktop: false, loopback: true);
+    addTearDown(resumed.dispose);
+    await resumed.start();
+    await until(() => resumed.connected && pc.connected, pc, resumed);
+    expect(resumed.code, isEmpty);
+    expect(jsonDecode((await store.read(key: key))!), saved);
+  });
+
   test(
       'dashboard QR, telemetry, events and controls ignore legacy view packets',
       () async {
@@ -231,6 +377,11 @@ void main() {
     await until(() => host.displayP95 != null, pc, phone);
     expect(client.data.performance.debug?.fps, 87.5);
     expect(client.data.flight?.frame.speed, 2);
+    final charts = client.data.history.overview;
+    expect(charts.window(Reading.speed, 60), [(60.0, 2.0)]);
+    expect(charts.window(Reading.fps, 60), [(60.0, 87.5)]);
+    expect(charts.window(Reading.decoys, 60), [(60.0, 22.0)]);
+    expect(game.history.overview.window(Reading.speed, 60).last.$2, 2);
     final f = client.data.flight!.frame;
     expect(f.tactical.mode, '导弹模式');
     expect(f.tactical.decoys, 22);
@@ -290,10 +441,12 @@ void main() {
     await until(() => client.data.ready, pc, phone);
     expect(client.data.history.window(60), hasLength(1));
     expect(client.data.timeline.length, 0);
+    expect(charts.window(Reading.speed, 60), hasLength(1));
     expect(game.dashboardView.tab, isNull); // Left the pilot seat.
     expect(game.dashboardView.performanceSeconds, 300);
     game.pause();
     await until(() => client.data.phase == GamePhase.paused, pc, phone);
+    expect(charts.window(Reading.speed, 60), isEmpty);
     expect(client.data.ready, isFalse);
     expect(session.sent, ['v_lights']);
   });

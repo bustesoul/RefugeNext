@@ -210,7 +210,7 @@ class SystemControls extends ChangeNotifier {
       _actions.contains(action.command);
 
   Future<String?> run(QuickAction action) {
-    if (!canRun(action)) return Future.value('当前状态不支持此操作');
+    if (!canRun(action)) return Future.value('当前不可用');
     return _dispatch(action, action.command, null);
   }
 
@@ -222,7 +222,7 @@ class SystemControls extends ChangeNotifier {
       _actions.contains(setting.command);
 
   Future<String?> toggleWeapon(WeaponSetting setting, bool current) {
-    if (!canToggle(setting, current)) return Future.value('当前状态不支持此操作');
+    if (!canToggle(setting, current)) return Future.value('当前不可用');
     return _dispatch(setting, setting.command, !current);
   }
 
@@ -247,7 +247,7 @@ class SystemControls extends ChangeNotifier {
   Future<String?> request(SystemControl c, bool current) {
     if (busy(c)) return Future.value();
     final action = _resolve(c, current);
-    if (action == null) return Future.value('当前状态不支持此操作');
+    if (action == null) return Future.value('当前不可用');
     return _dispatch(c, action, !current);
   }
 
@@ -267,7 +267,7 @@ class SystemControls extends ChangeNotifier {
       if (_pending[c] != item) return;
       if (status == _Status.TRIGGER_GAME_ACTION_STATUS_OK) {
         if (c is QuickAction) {
-          _finish(c, item, '游戏已接收「${c.label}」指令');
+          _finish(c, item, null);
           return;
         }
         item.accepted = true;
@@ -280,9 +280,9 @@ class SystemControls extends ChangeNotifier {
           c,
           item,
           switch (status) {
-            _Status.TRIGGER_GAME_ACTION_STATUS_MAP_INACTIVE => '当前席位或模式不支持此操作',
+            _Status.TRIGGER_GAME_ACTION_STATUS_MAP_INACTIVE => '当前不可用',
             _Status.TRIGGER_GAME_ACTION_STATUS_UNKNOWN_ACTION => '游戏不支持此操作',
-            _Status.TRIGGER_GAME_ACTION_STATUS_RATE_LIMITED => '操作过于频繁，请稍后再试',
+            _Status.TRIGGER_GAME_ACTION_STATUS_RATE_LIMITED => '操作过于频繁',
             _Status.TRIGGER_GAME_ACTION_STATUS_FILTERED => '游戏暂时禁止此操作',
             _Status.TRIGGER_GAME_ACTION_STATUS_HOLD_NOT_ALLOWED => '游戏不支持此按键方式',
             _ => '游戏未能执行操作',
@@ -292,11 +292,11 @@ class SystemControls extends ChangeNotifier {
       final reason = switch (e) {
         GrpcError(code: StatusCode.unauthenticated) => '游戏口令已失效，请重新连接',
         GrpcError(code: StatusCode.permissionDenied) => '游戏未授权控制，请检查游戏设置',
-        GrpcError(code: StatusCode.resourceExhausted) => '操作过于频繁，请稍后再试',
+        GrpcError(code: StatusCode.resourceExhausted) => '操作过于频繁',
         TimeoutException() ||
         GrpcError(code: StatusCode.deadlineExceeded) =>
           _timeout,
-        _ => '无法执行操作，请检查游戏连接',
+        _ => '操作失败',
       };
       if (e is GrpcError &&
           (e.code == StatusCode.unauthenticated ||

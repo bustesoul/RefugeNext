@@ -27,166 +27,203 @@ class _PerformancePanel extends StatelessWidget {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _Panel(
             child: Column(children: [
-          const SizedBox(height: 28),
-          Icon(Icons.monitor_heart_outlined, color: palette.accent, size: 44),
-          const SizedBox(height: 16),
-          Text('尚未收到性能数据', style: palette.type(18)),
+          const SizedBox(height: 14),
+          Text('暂无性能数据', style: palette.type(18)),
           const SizedBox(height: 10),
-          Text('在游戏设置中开启遥测调试信息后，这里会自动显示性能曲线。',
+          Text('请开启游戏遥测调试信息',
               textAlign: TextAlign.center,
               style: palette.type(14, color: palette.muted)),
-          const SizedBox(height: 14),
-          FittedBox(
-              fit: BoxFit.scaleDown,
-              child: SelectableText(
-                  'server.game.telemetry.debug.displayinfo = 1',
-                  style: palette.type(13, color: palette.accent))),
-          const SizedBox(height: 24)
+          const SizedBox(height: 14)
         ]))
       ]);
     }
-    final server = d.hasServer() ? d.server : null;
+    return SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 12),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _SourceCard(OverviewCard.performance, _chart(context)),
+          gap,
+          _SourceCard(OverviewCard.rendering, _rendering(palette, history!)),
+          gap,
+          _SourceCard(OverviewCard.server, _server(palette, history!)),
+          gap,
+          _SourceCard(OverviewCard.network, _network(palette, history)),
+        ]));
+  }
+
+  static Widget _summary(
+      _DashboardPalette palette, PerformanceHistory? history) {
+    final debug = history?.debug;
+    return _Panel(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        child: Row(children: [
+          for (final m in PerformanceMetric.values) ...[
+            if (m != PerformanceMetric.values.first)
+              VerticalDivider(
+                  width: 1, indent: 10, endIndent: 10, color: palette.line),
+            Expanded(
+                child: Tooltip(
+                    message: '${m.label} · ${m.unit}',
+                    child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child:
+                            Column(mainAxisSize: MainAxisSize.min, children: [
+                          Text(m.label,
+                              style: palette.type(13, color: palette.muted)),
+                          const SizedBox(height: 4),
+                          Text(
+                              _number(m.read(debug),
+                                  digits: m == PerformanceMetric.fps ? 0 : 1),
+                              style: palette.type(21, weight: FontWeight.bold)),
+                        ])))),
+          ],
+        ]));
+  }
+
+  Widget _chart(BuildContext context, {double? plotHeight}) {
+    final palette = _DashboardPalette.of(context);
+    final d = history!.debug!;
+    final value = metric.read(d);
+    final spots = [
+      for (final (x, y) in history!.window(metric, seconds))
+        y == null ? FlSpot.nullSpot : FlSpot(x, y)
+    ];
+    return _Panel(
+        child: Column(children: [
+      Row(children: [
+        for (final m in PerformanceMetric.values)
+          Expanded(
+              child: Semantics(
+                  selected: m == metric,
+                  button: true,
+                  child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => select(m),
+                      child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 8, horizontal: 3),
+                          decoration: BoxDecoration(
+                              color: m == metric
+                                  ? palette.highlight
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10)),
+                          child: Column(children: [
+                            FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(m.label,
+                                    style: palette.type(13,
+                                        color: m == metric
+                                            ? palette.accent
+                                            : palette.muted))),
+                            const SizedBox(height: 4),
+                            FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                    _number(m.read(d),
+                                        digits:
+                                            m == PerformanceMetric.fps ? 0 : 1),
+                                    style: palette.type(19,
+                                        color: m == metric
+                                            ? palette.accent
+                                            : palette.ink,
+                                        weight: FontWeight.bold))),
+                          ])))))
+      ]),
+      const SizedBox(height: 14),
+      Row(children: [
+        Expanded(
+            child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text.rich(
+                    TextSpan(
+                        text: _number(value,
+                            digits: metric == PerformanceMetric.fps ? 0 : 1),
+                        children: [
+                          if (value != null)
+                            TextSpan(
+                                text: ' ${metric.unit}',
+                                style: palette.type(16, color: palette.muted))
+                        ]),
+                    style: palette.type(36, weight: FontWeight.w800)))),
+        Expanded(
+            flex: 2,
+            child: _RangeSwitch(seconds: seconds, onChanged: changeRange))
+      ]),
+      const SizedBox(height: 12),
+      SizedBox(
+          height: plotHeight ??
+              (MediaQuery.sizeOf(context).height * .21)
+                  .clamp(138, 224)
+                  .toDouble(),
+          child: spots.isEmpty
+              ? Center(
+                  child:
+                      Text('—', style: palette.type(14, color: palette.muted)))
+              : _HistoryPlot(spots, seconds))
+    ]));
+  }
+
+  static Widget _rendering(
+      _DashboardPalette palette, PerformanceHistory history) {
+    final d = history.debug!;
     final gpu = d.hasGpuMs() ? d.gpuMs : null;
     final memory = d.hasVram() ? d.vram : null;
     final usage = memory != null && memory.budgetMb > 0
         ? memory.usedMb / memory.budgetMb
         : null;
-    final spots = [
-      for (final (x, y) in history!.window(metric, seconds))
-        y == null ? FlSpot.nullSpot : FlSpot(x, y)
-    ];
     final clientFrame = _number(d.frameTimeMs, suffix: ' ms');
-    return SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: 12),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _Panel(
-              child: Column(children: [
-            Row(children: [
-              for (final m in PerformanceMetric.values)
-                Expanded(
-                    child: Semantics(
-                        selected: m == metric,
-                        button: true,
-                        child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => select(m),
-                            child: Container(
-                                margin:
-                                    const EdgeInsets.symmetric(horizontal: 2),
-                                padding: const EdgeInsets.symmetric(
-                                    vertical: 8, horizontal: 3),
-                                decoration: BoxDecoration(
-                                    color: m == metric
-                                        ? palette.highlight
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(10)),
-                                child: Column(children: [
-                                  FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(m.label,
-                                          style: palette.type(13,
-                                              color: m == metric
-                                                  ? palette.accent
-                                                  : palette.muted))),
-                                  const SizedBox(height: 4),
-                                  FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                          _number(m.read(d),
-                                              digits: m == PerformanceMetric.fps
-                                                  ? 0
-                                                  : 1),
-                                          style: palette.type(19,
-                                              color: m == metric
-                                                  ? palette.accent
-                                                  : palette.ink,
-                                              weight: FontWeight.bold))),
-                                ])))))
-            ]),
-            const SizedBox(height: 14),
-            Row(children: [
-              Expanded(
-                  child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text.rich(
-                          TextSpan(
-                              text: _number(metric.read(d),
-                                  digits:
-                                      metric == PerformanceMetric.fps ? 0 : 1),
-                              children: [
-                                TextSpan(
-                                    text: ' ${metric.unit}',
-                                    style:
-                                        palette.type(16, color: palette.muted))
-                              ]),
-                          style: palette.type(36, weight: FontWeight.w800)))),
-              Expanded(
-                  flex: 2,
-                  child: _RangeSwitch(seconds: seconds, onChanged: changeRange))
-            ]),
-            const SizedBox(height: 12),
-            SizedBox(
-                height: (MediaQuery.sizeOf(context).height * .21)
-                    .clamp(138, 224)
-                    .toDouble(),
-                child: spots.isEmpty
-                    ? Center(
-                        child: Text('暂无${metric.label}读数',
-                            style: palette.type(14, color: palette.muted)))
-                    : _HistoryPlot(spots, seconds))
-          ])),
-          gap,
-          _Panel(
-              child: Column(children: [
-            _section(palette, Icons.memory, '渲染耗时', clientFrame),
-            Divider(color: palette.line, height: 18),
-            _stats(palette, [
-              ('主线程', _number(d.mainThreadMs, suffix: ' ms')),
-              ('渲染线程', _number(d.renderThreadMs, suffix: ' ms')),
-              ('GPU', _number(gpu, suffix: ' ms'))
-            ]),
-            const SizedBox(height: 12),
-            Row(children: [
-              Text('显存占用', style: palette.type(14, color: palette.muted)),
-              const SizedBox(width: 12),
-              Expanded(
-                  child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                          memory == null
-                              ? '—'
-                              : '${memory.usedMb} / ${memory.budgetMb > 0 ? memory.budgetMb : '—'} MiB',
-                          style: palette.type(15))))
-            ]),
-            if (usage != null) ...[
-              const SizedBox(height: 7),
-              LinearProgressIndicator(
-                  value: usage.clamp(0.0, 1.0),
-                  color: usage >= .95 ? palette.warning : palette.accent,
-                  backgroundColor: palette.line,
-                  minHeight: 7,
-                  borderRadius: BorderRadius.circular(6),
-                  stopIndicatorRadius: 0)
-            ],
-          ])),
-          gap,
-          _Panel(
-              child: Column(children: [
-            _section(palette, Icons.dns_outlined, '服务器',
-                _number(PerformanceMetric.server.read(d), suffix: ' FPS')),
-            Divider(color: palette.line, height: 18),
-            _stats(palette, [
-              ('最短帧时间', _number(server?.minFrameTimeMs, suffix: ' ms')),
-              ('最长帧时间', _number(server?.maxFrameTimeMs, suffix: ' ms')),
-              ('卡顿次数', server?.hitchCount.toString() ?? '—')
-            ])
-          ])),
-          gap,
-          _network(palette, history),
-        ]));
+    return _Panel(
+        child: Column(children: [
+      _section(palette, Icons.memory, '渲染耗时', clientFrame),
+      Divider(color: palette.line, height: 18),
+      _stats(palette, [
+        ('主线程', _number(d.mainThreadMs, suffix: ' ms')),
+        ('渲染线程', _number(d.renderThreadMs, suffix: ' ms')),
+        ('GPU', _number(gpu, suffix: ' ms'))
+      ]),
+      const SizedBox(height: 12),
+      Row(children: [
+        Text('显存占用', style: palette.type(14, color: palette.muted)),
+        const SizedBox(width: 12),
+        Expanded(
+            child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                    memory == null
+                        ? '—'
+                        : '${memory.usedMb} / ${memory.budgetMb > 0 ? memory.budgetMb : '—'} MiB',
+                    style: palette.type(15))))
+      ]),
+      if (usage != null) ...[
+        const SizedBox(height: 7),
+        LinearProgressIndicator(
+            value: usage.clamp(0.0, 1.0),
+            color: usage >= .95 ? palette.warning : palette.accent,
+            backgroundColor: palette.line,
+            minHeight: 7,
+            borderRadius: BorderRadius.circular(6),
+            stopIndicatorRadius: 0)
+      ],
+    ]));
+  }
+
+  static Widget _server(_DashboardPalette palette, PerformanceHistory history) {
+    final d = history.debug!;
+    final server = d.hasServer() ? d.server : null;
+    return _Panel(
+        child: Column(children: [
+      _section(palette, Icons.dns_outlined, '服务器',
+          _number(PerformanceMetric.server.read(d), suffix: ' FPS')),
+      Divider(color: palette.line, height: 18),
+      _stats(palette, [
+        ('最短帧时间', _number(server?.minFrameTimeMs, suffix: ' ms')),
+        ('最长帧时间', _number(server?.maxFrameTimeMs, suffix: ' ms')),
+        ('卡顿次数', server?.hitchCount.toString() ?? '—')
+      ])
+    ]));
   }
 
   static Widget _network(

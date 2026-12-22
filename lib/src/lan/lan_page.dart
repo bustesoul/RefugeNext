@@ -38,10 +38,12 @@ void openConnectionFromTray() {
 }
 
 class GameConnectionCard extends StatelessWidget {
-  const GameConnectionCard({super.key});
+  const GameConnectionCard({super.key, this.service});
+  final GameConnectionService? service;
+
   @override
   Widget build(BuildContext context) {
-    final game = GameConnectionService.instance;
+    final game = service ?? GameConnectionService.instance;
     final theme = Theme.of(context);
     return ListenableBuilder(
       listenable: game,
@@ -54,11 +56,14 @@ class GameConnectionCard extends StatelessWidget {
             activeThumbColor: theme.colorScheme.primary,
             title: const Text('连接本机游戏',
                 style: TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text(game.paused ? '启动时自动读取遥测口令' : game.status,
+            subtitle: Text(game.paused ? '随游戏启动' : game.status,
                 style: theme.connectionHint),
             value: !game.paused,
             onChanged: game.setEnabled,
           ),
+          if (game.phase == GamePhase.waitingService ||
+              game.phase == GamePhase.stale)
+            const TelemetryGuide(),
           if (!game.paused)
             connectionRow(context, Icons.monitor_heart_outlined,
                 game.phase == GamePhase.live ? '打开仪表' : '查看连接状态',
@@ -84,7 +89,6 @@ class _MobileService extends StatelessWidget {
           activeThumbColor: theme.colorScheme.primary,
           title:
               const Text('手机互联', style: TextStyle(fontWeight: FontWeight.bold)),
-          subtitle: Text('用手机查看仪表、控制游戏', style: theme.connectionHint),
           value: host.link != null,
           onChanged: (enabled) => enabled ? host.enable() : host.stop(),
         ),
@@ -128,7 +132,7 @@ class _LanPageState extends State<LanPage> with WidgetsBindingObserver {
   }
 
   void _wake(bool value) {
-    if (awake == value || !Platform.isAndroid) return;
+    if (awake == value || !gameCompanion) return;
     awake = value;
     _native.invokeMethod<void>('awake', value).ignore();
   }
@@ -224,11 +228,9 @@ class _LanPageState extends State<LanPage> with WidgetsBindingObserver {
       if (!mounted) return;
       if (code != null) {
         error = phone?.link.scan(code);
-      } else {
-        error = '已取消扫码';
       }
-    } on PlatformException {
-      error = '相机不可用，请从附近的电脑中选择';
+    } on PlatformException catch (e) {
+      error = e.code == 'camera_denied' ? '请在系统设置中允许避难所使用相机' : '无法打开相机';
     } finally {
       scanning = false;
     }
@@ -268,35 +270,33 @@ class _LanPageState extends State<LanPage> with WidgetsBindingObserver {
           }
         });
       }
-      return PopScope(
-          canPop: false,
-          onPopInvokedWithResult: (done, _) {
-            if (done) return;
-            _showManagement();
-          },
-          child: !d.ready
-              ? ConnectionScaffold(
-                  title: '同步仪表',
-                  child: ListView(children: [
-                    ConnectionGroup(items: [
-                      connectionRow(
-                          context, Icons.desktop_windows_rounded, '电脑已连接',
-                          subtitle: d.phase.label),
-                      connectionRow(context, Icons.link_off_rounded, '断开连接',
-                          onTap: session?.link.reject),
-                    ]),
-                  ]))
-              : FlightPage(
-                  view: _phoneView,
-                  live: d.flight,
-                  performance: d.performance,
-                  person: d.person,
-                  history: d.history,
-                  timeline: d.timeline,
-                  controls: reconnecting ? null : d.controls,
-                  reconnecting: reconnecting,
-                  stale: reconnecting || session!.stale,
-                ));
+      if (!d.ready) {
+        return ConnectionScaffold(
+          title: '同步仪表',
+          child: ListView(children: [
+            ConnectionGroup(items: [
+              connectionRow(context, Icons.desktop_windows_rounded, '电脑已连接',
+                  subtitle: d.phase.label, onTap: _showManagement),
+              if (d.phase == GamePhase.waitingService) const TelemetryGuide(),
+              connectionRow(context, Icons.link_off_rounded, '断开连接',
+                  onTap: session?.link.reject),
+            ]),
+          ]),
+        );
+      }
+      return FlightPage(
+        view: _phoneView,
+        live: d.flight,
+        performance: d.performance,
+        person: d.person,
+        history: d.history,
+        timeline: d.timeline,
+        controls: reconnecting ? null : d.controls,
+        reconnecting: reconnecting,
+        staleHint: d.phase == GamePhase.stale ? TelemetryGuide.reminder : null,
+        stale: reconnecting || session!.stale,
+        onManageConnection: _showManagement,
+      );
     }
     return ConnectionScaffold(
       title: gameCandidate
@@ -381,7 +381,7 @@ class _DevicesState extends State<_Devices> {
             pc ? Icons.computer_rounded : Icons.smartphone_rounded,
             pc && link.status == '准备中' ? '电脑端 · 尚未开启' : link.status,
             subtitle: online
-                ? 'TLS  ·  ${link.peer}'
+                ? link.peer
                 : address.isEmpty
                     ? null
                     : '本机  $address',
@@ -412,7 +412,7 @@ class _DevicesState extends State<_Devices> {
                   fontWeight: FontWeight.bold,
                   color: theme.colorScheme.primary))),
       const SizedBox(height: 12),
-      Text('配对后，手机可查看仪表并控制游戏',
+      Text('允许手机查看仪表并控制游戏',
           textAlign: TextAlign.center, style: theme.connectionHint),
       const SizedBox(height: 16),
       Row(children: [
@@ -430,13 +430,13 @@ class _DevicesState extends State<_Devices> {
 
   Widget _nearby(BuildContext context) {
     final devices = link.devices;
-    return ConnectionGroup(title: '附近的电脑', items: [
+    return ConnectionGroup(title: Platform.isIOS ? '连接电脑' : '附近的电脑', items: [
       if (link.paired)
         connectionRow(context, Icons.sync_rounded, '重新连接',
             subtitle: link.remembered,
             onTap: () => link.select(link.remembered)),
-      if (devices.isEmpty)
-        connectionRow(context, Icons.wifi_find_rounded, '正在搜索局域网内的电脑',
+      if (devices.isEmpty && !Platform.isIOS)
+        connectionRow(context, Icons.wifi_find_rounded, '搜索中',
             trailing: const SizedBox.square(
                 dimension: 18,
                 child: CircularProgressIndicator(strokeWidth: 2))),
@@ -444,8 +444,9 @@ class _DevicesState extends State<_Devices> {
         connectionRow(context, Icons.desktop_windows_rounded, '避难所 · Windows',
             subtitle: link.routes(host).join('  ·  '),
             onTap: () => link.connectDevice(host)),
-      if (Platform.isAndroid && !link.paired)
+      if (gameCompanion)
         connectionRow(context, Icons.qr_code_scanner, '扫描电脑二维码',
+            subtitle: Platform.isIOS ? '在同一局域网的电脑上打开「游戏连接 → 手机互联」' : null,
             onTap: widget.scan),
     ]);
   }
@@ -552,7 +553,7 @@ class _DevicesState extends State<_Devices> {
                   ]),
                 ]),
             ] else if (link.active) ...[
-              if (pc && !link.paired && link.invitation.isNotEmpty)
+              if (pc && link.invitation.isNotEmpty)
                 _panel([
                   // Keep the QR quiet zone light in both themes.
                   Center(

@@ -86,10 +86,8 @@ class GameTelemetry {
 
   // Never render server messages, request headers or exception details.
   static String describe(Object error) => switch (error) {
-        GrpcError(
-          code: StatusCode.unauthenticated || StatusCode.permissionDenied
-        ) =>
-          '认证失败，请重新复制游戏遥测口令',
+        GrpcError(code: StatusCode.unauthenticated) => '认证失败，等待游戏更新遥测口令',
+        GrpcError(code: StatusCode.permissionDenied) => '游戏未允许读取遥测数据',
         GrpcError(code: StatusCode.resourceExhausted) => '连接过于频繁，请稍后再试',
         GrpcError(code: StatusCode.unimplemented) => '当前游戏版本不支持此遥测接口',
         TimeoutException() => '未收到遥测数据，请检查游戏状态后重连',
