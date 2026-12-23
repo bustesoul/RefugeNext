@@ -1,4 +1,5 @@
 import '../../services/update/app_update_controller.dart';
+import '../../services/update/fork_update_channel.dart';
 import '../update/app_update_sheet.dart';
 import 'dart:io';
 
@@ -761,14 +762,14 @@ class _SettingsPageState extends State<SettingsPage> {
                       if (AppUpdateController.supported) {
                         showAppUpdateSheet(context);
                       } else {
-                        launchUrl(Uri.parse("https://github.com/summerkirakira/RefugeNext/releases"), mode: LaunchMode.externalApplication);
+                        launchUrl(Uri.parse(forkReleasePage), mode: LaunchMode.externalApplication);
                       }
                     },
                     icons: Icons.download_outlined,
                     title: AppUpdateController.supported ? "检查更新" : "最新版本",
                     subtitle: AppUpdateController.supported
                         ? updateSettingsSubtitle(AppUpdateController.instance)
-                        : "https://github.com/summerkirakira/RefugeNext/releases",
+                        : forkReleasePage,
                   ),
                   SettingsItem(
                     onTap: () {

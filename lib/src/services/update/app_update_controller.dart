@@ -52,8 +52,10 @@ class AppUpdateController extends ChangeNotifier {
   int? _completeSize;
 
   bool get requiresRestart => backend.requiresRestart;
-  static bool get supported =>
-      Platform.isAndroid || Platform.isWindows || Platform.isMacOS;
+  // The fork publishes no Android package, and the Android backend installs
+  // the official APK advertised by the upstream API. Android keeps the plain
+  // new-version prompt, which only opens the fork's release page.
+  static bool get supported => Platform.isWindows || Platform.isMacOS;
 
   bool get busy =>
       phase == UpdatePhase.restarting ||

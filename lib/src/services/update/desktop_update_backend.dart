@@ -14,6 +14,7 @@ import '../desktop_rsi_webview.dart';
 import '../../funcs/tray_manager_service.dart';
 import 'app_update_backend.dart';
 import 'desktop_archive.dart';
+import 'fork_update_channel.dart';
 import 'update_shutdown.dart';
 import '../database_service.dart';
 import '../../repo/user.dart';
@@ -97,7 +98,7 @@ class DesktopUpdateBackend extends AppUpdateBackend {
     }
     try {
       final response = await _client.get<Object>(
-          'https://image.biaoju.site/starcitizen/app/$platform/$architecture/latest.json',
+          forkUpdateManifest(platform, architecture),
           options: Options(headers: {'Cache-Control': 'no-cache'}));
       final data = response.data is String
           ? jsonDecode(response.data as String)
