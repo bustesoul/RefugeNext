@@ -1,5 +1,6 @@
 import '../lan/config.dart';
 import '../utils/storage_path.dart';
+import 'package:refuge_next/src/datasource/data_model.dart' show MainDataModel;
 import 'package:refuge_next/src/datasource/models/cirno/property.dart';
 import 'package:refuge_next/src/funcs/zip_downloader.dart';
 import 'package:refuge_next/src/repo/hangar_log.dart';
@@ -115,7 +116,8 @@ Future<void> updateShipInfo(RefugeVersionProperty latestVersion) async {
 Future<void> setVip() async {
   final cirnoAuth = await CirnoAuth.getInstance();
   if (cirnoAuth.isInitialized) {
-    if (!cirnoAuth.property!.isVip) {
+    // Fork: 与 MainDataModel.isVIP 同源，Premium 恒为生效时不按真实订阅重置主题。
+    if (!MainDataModel.vipAlwaysEnabled && !cirnoAuth.property!.isVip) {
       await ThemeManager.setTheme(false, 'blue');
     }
   }

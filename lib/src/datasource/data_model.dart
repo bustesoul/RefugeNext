@@ -703,8 +703,14 @@ class MainDataModel extends ChangeNotifier {
 
   RefugeVersionProperty? get property => CirnoAuth.instance?.property;
 
+  /// Fork 二开：避难所 Premium 恒为生效。
+  ///
+  /// 会员状态的唯一开关，所有会员判断都必须以此为依据，
+  /// 不要直接读取 [RefugeVersionProperty.isVip]。
+  static const bool vipAlwaysEnabled = true;
+
   bool get isVIP {
-    return true;
+    return vipAlwaysEnabled;
   }
 
   /// 刷新VIP订阅状态
