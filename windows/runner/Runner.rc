@@ -95,7 +95,11 @@ BEGIN
             VALUE "InternalName", "refuge_next" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2024 Summerkirakira. All rights reserved." "\0"
             VALUE "OriginalFilename", "星河避难所.exe" "\0"
+#ifdef REFUGE_LAN_TEST
+            VALUE "ProductName", "RefugeNext LAN Test" "\0"
+#else
             VALUE "ProductName", "星河避难所" "\0"
+#endif
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

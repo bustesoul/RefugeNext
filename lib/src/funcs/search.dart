@@ -6,6 +6,7 @@ import '../datasource/models/searchProperty.dart';
 import '../datasource/models/hangar.dart';
 import '../datasource/models/shop_search_property.dart';
 import '../datasource/models/shop/catalog_property.dart';
+import 'shop/catalog_price.dart';
 
 
 bool isSearchedType(HangarItem item, List<String> searchType) {
@@ -97,6 +98,12 @@ bool isPriceRange(HangarItem item, List<String> rangees) {
     if (range == 'all') {
       return true;
     }
+    if (range == 'zero' && item.price == 0) {
+      return true;
+    }
+    if (range == 'non_zero' && item.price != 0) {
+      return true;
+    }
     if (range == '0-100' && item.price > 0 && item.currentPrice <= 10000) {
       return true;
     }
@@ -113,18 +120,26 @@ bool isPriceRange(HangarItem item, List<String> rangees) {
 
 
 bool isSearchReclaimable(HangarItem item, List<String> reclaimStatuses) {
-  for (var status in reclaimStatuses) {
-    if (status == 'all') {
-      return true;
-    }
-    if (status == 'giftable' && item.canGit) {
-      return true;
-    }
-    if (status == 'reclaimable' && item.canReclaim) {
-      return true;
+  if (reclaimStatuses.isEmpty || reclaimStatuses.contains('all')) {
+    return true;
+  }
+
+  // 礼物维度：可礼物 / 不可礼物（组内 OR）
+  final hasGiftable = reclaimStatuses.contains('giftable');
+  final hasNonGiftable = reclaimStatuses.contains('non_giftable');
+  if (hasGiftable || hasNonGiftable) {
+    final giftPass = (hasGiftable && item.canGit) || (hasNonGiftable && !item.canGit);
+    if (!giftPass) {
+      return false;
     }
   }
-  return false;
+
+  // 可融维度，与礼物维度 AND 组合
+  if (reclaimStatuses.contains('reclaimable') && !item.canReclaim) {
+    return false;
+  }
+
+  return true;
 }
 
 bool isContainSearchKey(HangarItem item, String? searchKey) {
@@ -218,7 +233,8 @@ bool slotSearch(HangarItem item, List<List<UpgradeStep>> slots) {
 
   for (var slot in slots) {
     for (var step in slot) {
-      if (step.fromShip.id == item.fromShip!.id && step.toShip.id == item.toShip!.id && step.cost == item.price) {
+      if (step.fromShip.id == item.fromShip!.id && step.toShip.id == item.toShip!.id &&
+          (step.itemId != null ? (item.id == step.itemId || item.idList.contains(step.itemId)) : step.cost == item.price)) {
         return true;
       }
     }
@@ -388,7 +404,7 @@ bool isShopPriceRange(CatalogProperty item, List<String> priceRange) {
     return true;
   }
 
-  final price = item.price.amount;
+  final price = CatalogPrice.forItem(item).current;
 
   for (var range in priceRange) {
     if (range == 'all') {
@@ -503,9 +519,9 @@ List<CatalogProperty> processShopSearch(List<CatalogProperty> items, ShopSearchP
 
 List<CatalogProperty> sortShopByPrice(List<CatalogProperty> items, bool priceOrder) {
   if (priceOrder) {
-    items.sort((a, b) => a.price.amount.compareTo(b.price.amount));
+    items.sort((a, b) => CatalogPrice.forItem(a).current.compareTo(CatalogPrice.forItem(b).current));
   } else {
-    items.sort((a, b) => b.price.amount.compareTo(a.price.amount));
+    items.sort((a, b) => CatalogPrice.forItem(b).current.compareTo(CatalogPrice.forItem(a).current));
   }
   return items;
 }

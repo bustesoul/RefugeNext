@@ -24,12 +24,16 @@ import './models/shop_search_property.dart';
 import '../repo/buyback.dart';
 import '../repo/ship_upgrade.dart';
 import '../repo/translation.dart';
+import '../repo/terminal_localization.dart';
 import '../repo/ship_alias.dart';
 import '../repo/game_log.dart';
 import 'package:dio/dio.dart';
 import '../network/parsers/hangar_parser.dart';
 import '../funcs/toast.dart';
 import '../funcs/login.dart';
+import '../funcs/rsi_web_session.dart';
+import '../services/rsi_session_service.dart';
+import '../services/rsi_web_session.dart';
 import '../funcs/game_log_parser.dart';
 import '../services/game_log_service.dart';
 import '../datasource/models/shop/upgrade_ship_info.dart';
@@ -355,6 +359,7 @@ class MainDataModel extends ChangeNotifier {
   List<HangarItem> _hangarItems = [];
 
   List<List<UpgradeStep>> _upgradeSteps = [];
+  int _upgradeStepsRequest = 0;
 
   List<HangarItem> get hangarItems => processSearch(_hangarItems, searchProperty, _upgradeSteps);
 
@@ -364,6 +369,9 @@ class MainDataModel extends ChangeNotifier {
 
   List<BuybackItem> get buybackItems => processBuybackSearch(_buybackItems, searchProperty);
 
+  /// 已堆叠的回购列表（未经搜索过滤），供 AI 工具 get_buyback 使用。镜像 rawHangarItems。
+  List<BuybackItem> get rawBuybackItems => _buybackItems;
+
   List<UpgradeShipInfo> upgradeFromShip = [];
 
   List<UpgradeShipInfo> upgradeToShip = [];
@@ -372,12 +380,30 @@ class MainDataModel extends ChangeNotifier {
 
   List<HangarLog> get hangarLogs => _hangarLogs;
 
-  List<HangarLog> getHangarLogByTargetId(int? targetId) {
-    if (targetId == null) {
-      return _hangarLogs;
+  List<HangarLog> getHangarLogByTargetId(int? targetId) =>
+      getHangarLogsByTargetIds(targetId == null ? null : [targetId]);
+
+  List<HangarLog> getHangarLogsByTargetIds(Iterable<int>? targetIds) {
+    final ids = targetIds?.map((id) => id.toString()).toSet();
+    final unique = <String, HangarLog>{};
+    for (final log in _hangarLogs) {
+      if (ids == null || ids.contains(log.target)) {
+        unique.putIfAbsent(log.id, () => log);
+      }
     }
-    return _hangarLogs.where((element) => element.target == targetId.toString()).toList();
+    final indexed = unique.values.toList().asMap().entries.toList();
+    indexed.sort((a, b) {
+      final timeOrder = b.value.time.compareTo(a.value.time);
+      return timeOrder != 0 ? timeOrder : a.key.compareTo(b.key);
+    });
+    return indexed.map((entry) => entry.value).toList();
   }
+
+  Future<void>? _hangarLogRefresh;
+  bool _isRefreshingHangarLogs = false;
+  bool get isRefreshingHangarLogs => _isRefreshingHangarLogs;
+  String? _hangarLogError;
+  String? get hangarLogError => _hangarLogError;
 
   UpgradeShipInfo? _fromShip = null;
   Skus? _toSku = null;
@@ -422,21 +448,47 @@ class MainDataModel extends ChangeNotifier {
 
   bool _enableHangarTranslation = true;
 
+  bool _preferHangarShipImage = false;
+
+  bool get preferHangarShipImage => _preferHangarShipImage;
+
+  Future<void> setPreferHangarShipImage(bool enabled) async {
+    _preferHangarShipImage = enabled;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('app.settings.preferHangarShipImage', enabled);
+  }
+
+  Future<void> loadPreferHangarShipImageSetting() async {
+    final prefs = await SharedPreferences.getInstance();
+    _preferHangarShipImage =
+        prefs.getBool('app.settings.preferHangarShipImage') ?? false;
+    notifyListeners();
+  }
+
   bool get enableHangarTranslation => _enableHangarTranslation;
 
   Future<void> setEnableHangarTranslation(bool enabled) async {
     _enableHangarTranslation = enabled;
+    TranslationRepo().setTranslationEnabled(enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('app.settings.enableHangarTranslation', enabled);
-    TranslationRepo().setTranslationEnabled(enabled);
     readHangarItems();
     notifyListeners();
   }
 
   Future<void> loadEnableHangarTranslationSetting() async {
-    final prefs = await SharedPreferences.getInstance();
-    _enableHangarTranslation = prefs.getBool('app.settings.enableHangarTranslation') ?? true;
-    TranslationRepo().setTranslationEnabled(_enableHangarTranslation);
+    await TranslationRepo().loadTranslationSetting();
+    _enableHangarTranslation = TranslationRepo().translationEnabled;
+  }
+
+  Future<void>? _localizationReady;
+  Future<void> get localizationReady =>
+      _localizationReady ??= _loadLocalization();
+
+  Future<void> _loadLocalization() async {
+    await loadTerminalLocalization();
+    _enableHangarTranslation = TranslationRepo().translationEnabled;
   }
 
   bool _enableRealtimeLogSync = false;
@@ -530,6 +582,7 @@ class MainDataModel extends ChangeNotifier {
 
 
   User? _currentUser;
+  int _userSelectionVersion = 0;
 
   User? get currentUser => _currentUser;
   bool userInitFinished = false;
@@ -538,8 +591,18 @@ class MainDataModel extends ChangeNotifier {
 
   Ship? get currentShipInfo => _currentShipInfo;
 
-  void removeCurrentUser() {
+  Future<void> removeCurrentUser() async {
+    _userSelectionVersion++;
     _currentUser = null;
+    try {
+      await RsiApiClient().session.reset();
+    } catch (_) {
+      showAlert(message: '网页会话清理失败，下次打开时将重试');
+    }
+    RsiApiClient().xsrfToken = '';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('vip.kirakira.user.handle');
+    await prefs.remove('vip.kirakira.user.device');
     notifyListeners();
   }
 
@@ -554,24 +617,62 @@ class MainDataModel extends ChangeNotifier {
 
   Future<void> setTheme(bool? isDark, FlexScheme scheme) async {
     final themeName = scheme.name;
+    if (!isVIP) return;
     await ThemeManager.setTheme(isDark, themeName);
-    notifyListeners();
   }
 
   Future<void> toggleDarkMode() async {
-    await ThemeManager.setTheme(!isDarkMode, null);
-    notifyListeners();
+    await setThemeMode(isDarkMode ? ThemeMode.light : ThemeMode.dark);
   }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (!isVIP) return;
+    await ThemeManager.setThemeMode(mode);
+  }
+
+  ThemeMode get themeMode => ThemeManager().themeMode;
 
   bool get isDarkMode => ThemeManager().isDark;
 
 
   Future<void> setUpdateStep(List<int> slots) async {
-    _upgradeSteps = [];
-    for (var slot in slots) {
-      final steps = await getStepsFromStorage(slot);
-      _upgradeSteps.add(steps);
+    final request = ++_upgradeStepsRequest;
+    final session = RsiApiClient().session;
+    final generation = session.generation;
+    final handle = _currentUser?.handle;
+    final steps = await Future.wait(slots.map(getStepsFromStorage));
+    if (request != _upgradeStepsRequest || session.generation != generation ||
+        _currentUser?.handle != handle) {
+      return;
     }
+    _upgradeSteps = steps;
+    notifyListeners();
+  }
+
+  @protected
+  Future<List<UpgradeStep>> loadHangarFilterSteps(int slot) =>
+      getStepsFromStorage(slot, rethrowErrors: true);
+
+  /// Commit conditions and their dependent CCU data together. A newer request,
+  /// clear, account switch, or dismissed editor invalidates an in-flight apply.
+  Future<bool> applyHangarSearch(SearchProperty? property,
+      {bool Function()? isCurrent}) async {
+    final request = ++_upgradeStepsRequest;
+    final session = RsiApiClient().session;
+    final generation = session.generation;
+    final handle = _currentUser?.handle;
+    final candidate = property?.normalized();
+    final next = candidate?.hasConditions == true ? candidate : null;
+    final steps = await Future.wait(
+        (next?.selectedCCUSlots ?? <int>[]).map(loadHangarFilterSteps));
+    if (request != _upgradeStepsRequest || session.generation != generation ||
+        _currentUser?.handle != handle || !(isCurrent?.call() ?? true)) {
+      return false;
+    }
+    _searchProperty = next;
+    _upgradeSteps = steps;
+    notifyListeners();
+    return true;
   }
 
   // 可上传的日志类型白名单（排除包含 Flow 的类型）
@@ -610,6 +711,9 @@ class MainDataModel extends ChangeNotifier {
   Future<void> refreshVipStatus() async {
     final cirnoAuth = await CirnoAuth.getInstance();
     await cirnoAuth.refreshProperty();
+    if (!isVIP) {
+      await ThemeManager.setTheme(false, 'blue');
+    }
     notifyListeners();
 
     // 刷新VIP状态后检查实时同步，非VIP静默关闭
@@ -620,19 +724,26 @@ class MainDataModel extends ChangeNotifier {
 
 
   MainDataModel() {
+    ThemeManager().addListener(notifyListeners);
     initUser();
     initialize();
   }
 
+  @override
+  void dispose() {
+    ++_upgradeStepsRequest;
+    ThemeManager().removeListener(notifyListeners);
+    super.dispose();
+  }
+
   Future<void> initialize() async {
     await initUser();
+    await localizationReady;
     await loadShowRefreshButtonSetting();
-    await loadEnableHangarTranslationSetting();
+    await loadPreferHangarShipImageSetting();
     await loadGameDirectory();
     await loadEnableRealtimeLogSyncSetting();
     await loadEnableLaunchAtStartupSetting();
-    await translationRepo.readTranslation();
-    await shipAliasRepo.getShipAliases();
     readHangarItems();
     readBuybackItems();
     readCatalogs();
@@ -689,7 +800,7 @@ class MainDataModel extends ChangeNotifier {
     if (toId == null) {
       int totalWbNumber = 0;
       for (var ship in upgradeToShip) {
-        if (ship.skus != null && ship.skus!.length > 1) {
+        if (ship.skus?.any((sku) => sku.isWarbond && sku.canPurchase) == true) {
           totalWbNumber += 1;
         }
       }
@@ -727,6 +838,7 @@ class MainDataModel extends ChangeNotifier {
 
 
   void clearSearch() {
+    ++_upgradeStepsRequest;
     _searchProperty = null;
     _upgradeSteps = [];
     notifyListeners();
@@ -793,9 +905,23 @@ class MainDataModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshHangarLogs() async {
-    _hangarLogs = await hangarLogRepo.refreshHangarLogs();
+  Future<void> refreshHangarLogs() {
+    return _hangarLogRefresh ??= _refreshHangarLogs();
+  }
+
+  Future<void> _refreshHangarLogs() async {
+    _isRefreshingHangarLogs = true;
+    _hangarLogError = null;
     notifyListeners();
+    try {
+      _hangarLogs = await hangarLogRepo.refreshHangarLogs();
+    } catch (_) {
+      _hangarLogError = '日志刷新失败，请重试';
+    } finally {
+      _isRefreshingHangarLogs = false;
+      _hangarLogRefresh = null;
+      notifyListeners();
+    }
   }
 
   // Game Log 相关方法
@@ -1878,6 +2004,15 @@ class MainDataModel extends ChangeNotifier {
     return null;
   }
 
+  BuybackItem? getBuybackItemById(int id) {
+    for (var item in _buybackItems) {
+      if (item.id == id || item.idList.contains(id)) {
+        return item;
+      }
+    }
+    return null;
+  }
+
   void readBuybackItems() {
     buybackRepo.readBuybackItems().then((value) {
       final stackedItems = stackBuybackItems(value);
@@ -1916,32 +2051,46 @@ class MainDataModel extends ChangeNotifier {
 
   Future<void> updateHangarItems() async {
     try {
+      final attempt = RsiWebSessionAttempt();
+      // A stale WebView session otherwise rejects the hangar GET in Dio's
+      // request interceptor, before the HTML parser can trigger login recovery.
+      await rsiWebSession.ensure(attempt);
       final cirnoAuth = await CirnoAuth.getInstance();
       if (!cirnoAuth.isInitialized) {
         await startup();
         await initShipUpgrade();
         await filterShipUpgrade(null, null);
       }
-      await _updateHangarItems();
-    } on ParserError catch (e) {
-      showAlert(message: "登录失效, 正在重新登陆");
-      final result = await reLogin();
-      if (result) {
-        showToast(message: "重新登录成功");
-        _updateHangarItems();
-      } else {
-        showToast(message: "自动登录失败, 请手动登录");
+      try {
+        await _updateHangarItems();
+      } on ParserError {
+        if (attempt.didRelogin) rethrow;
+        showAlert(message: '登录失效，正在重新登录');
+        if (!await reLogin()) throw RsiSessionExpired();
+        // Keep RefreshIndicator active until the retry really completes.
+        await _updateHangarItems();
       }
-      return;
+    } on RsiSessionExpired {
+      showAlert(message: '自动登录未能恢复机库，请在 App 中重新登录');
+    } on RsiSessionChanged {
+      showAlert(message: '账号已切换，请重新刷新机库');
+    } on ParserError {
+      showAlert(message: '机库页面解析失败，已保留原有数据');
     } on DioException catch (e) {
-      showAlert(message: "网络错误: ${e.message}");
-      return;
+      showAlert(message: e.error is RsiSessionExpired
+          ? '登录已失效，请重新登录后刷新机库'
+          : '机库刷新失败，请检查网络；已保留原有数据');
+    } catch (_) {
+      showAlert(message: '机库刷新失败，已保留原有数据');
     }
   }
 
   Future<void> updateBuybackItems() async {
     try {
       await _updateBuybackItems();
+    } on FormatException catch (e) {
+      showAlert(message: "官网回购页面解析失败: ${e.message}");
+      return;
     } on ParserError catch (e) {
       showAlert(message: "登录失效, 正在重新登陆");
       final result = await reLogin();
@@ -1960,16 +2109,8 @@ class MainDataModel extends ChangeNotifier {
 
 
   Future<void> _updateHangarItems() async {
-    List<HangarItem> items = [];
-    try {
-      items = await hangarRepo.refreshHangarItems();
-    } on ParserError {
-      rethrow;
-    } catch (e) {
-      // 刷新失败时读取已保存的部分数据
-      items = await hangarRepo.readHangarItems();
-      if (items.isEmpty) rethrow;
-    }
+    // Propagate refresh failures; the current in-memory list stays visible.
+    final items = await hangarRepo.refreshHangarItems();
 
 
     final filteredItems = filterHangarItemsByType(this, items);
@@ -2003,12 +2144,16 @@ class MainDataModel extends ChangeNotifier {
   }
 
   void updateSearchProperty(SearchProperty? newProperty) {
-    _searchProperty = newProperty;
+    ++_upgradeStepsRequest;
+    final value = newProperty?.normalized();
+    _searchProperty = value?.hasConditions == true ? value : null;
+    if (_searchProperty == null) _upgradeSteps = [];
     notifyListeners();
   }
 
   void updateShopSearchProperty(ShopSearchProperty? newProperty) {
-    _shopSearchProperty = newProperty;
+    final value = newProperty?.normalized();
+    _shopSearchProperty = value?.hasConditions == true ? value : null;
     notifyListeners();
   }
 
@@ -2019,19 +2164,47 @@ class MainDataModel extends ChangeNotifier {
 
 
 
-  Future<void> updateCurrentUser(User newUser) async {
+  Future<void> updateCurrentUser(User newUser,
+      {bool refreshInBackground = false}) async {
+    final selectionVersion = ++_userSelectionVersion;
     final rsiApiClient = RsiApiClient();
     final prefs = await SharedPreferences.getInstance();
-    rsiApiClient.setRSIToken(token: newUser.rsiToken);
-    prefs.setString('vip.kirakira.user.handle', newUser.handle);
+    // 列表中的 User 可能早于网页的 Token 轮换，优先读取已持久化的凭证。
+    final saved = await userRepo.getUser(handle: newUser.handle);
+    if (selectionVersion != _userSelectionVersion) return;
+    final selected = newUser.copyWith(
+      rsiToken: saved?.rsiToken ?? newUser.rsiToken,
+      rsiDevice: saved?.rsiDevice ?? newUser.rsiDevice,
+    );
+    if (rsiApiClient.session.account != selected.handle) {
+      await rsiApiClient.session.reset(handle: selected.handle,
+          token: selected.rsiToken, device: selected.rsiDevice);
+      rsiApiClient.xsrfToken = '';
+    }
+    if (selectionVersion != _userSelectionVersion) return;
+    await prefs.setString('vip.kirakira.user.handle', selected.handle);
+    if (selectionVersion != _userSelectionVersion) return;
+    _currentUser = selected;
+    notifyListeners();
 
-    _currentUser = newUser;
+    // 登录已完成，官网令牌刷新和好友同步不能阻塞退出验证码页。
+    final refresh = _refreshCurrentUserServices(selectionVersion);
+    if (refreshInBackground) {
+      unawaited(refresh.catchError((Object error, StackTrace stack) {
+        debugPrint('登录后同步失败: ${error.runtimeType}');
+      }));
+    } else {
+      await refresh;
+    }
+  }
 
-    rsiApiClient.setRSIToken(token: newUser.rsiToken);
-    await rsiApiClient.refreshCsrfToken();
+  Future<void> _refreshCurrentUserServices(int selectionVersion) async {
+    await RsiApiClient().refreshCsrfToken();
+    if (selectionVersion != _userSelectionVersion) return;
 
     // 重连 WS（旧连接是前一个账号的）
     await SpectrumWsService().disconnect();
+    if (selectionVersion != _userSelectionVersion) return;
     SpectrumWsService().connect();
     _spectrumEventSub?.cancel();
     _spectrumEventSub = SpectrumWsService().eventStream.listen(_onSpectrumEvent);

@@ -3,9 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:refuge_next/src/funcs/toast.dart';
 import 'package:refuge_next/src/widgets/shop/upgrade_shop/upgrade_checkout_bottomsheet.dart';
 import 'package:refuge_next/src/widgets/webview/rsi_webpage.dart';
-import 'package:wolt_modal_sheet/wolt_modal_sheet.dart';
 import '../../funcs/validation.dart';
-import '../user_info/user_login_bottomsheet.dart';
+import '../user_info/user_login_page.dart';
 import 'shop_search_bottomsheet.dart';
 import 'package:provider/provider.dart';
 import '../../datasource/data_model.dart';
@@ -26,6 +25,24 @@ class ShopTopBar extends StatefulWidget {
 }
 
 class _ShopTopBarState extends State<ShopTopBar> {
+  bool _openingCart = false;
+  bool _openingUpgrade = false;
+  bool _openingSearch = false;
+
+  Future<void> _openCart() async {
+    if (_openingCart) return;
+    setState(() => _openingCart = true);
+    try {
+      await onPressCart(context);
+    } catch (e) {
+      if (mounted) {
+        showAlert(message: '购物车暂时无法加载，请稍后再打开');
+      }
+    } finally {
+      if (mounted) setState(() => _openingCart = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDevMode = Provider.of<MainDataModel>(context, listen: false).isDevMode;
@@ -38,16 +55,7 @@ class _ShopTopBarState extends State<ShopTopBar> {
           child: Provider.of<MainDataModel>(context).currentUser == null
               ? IconButton(
               onPressed: () {
-                WoltModalSheet.show<void>(
-                    context: context,
-                    pageListBuilder: (modalSheetContext) {
-                      return [
-                        // getSearchBottomSheet(context)
-                        getLoginBottomSheet(modalSheetContext, context),
-                        // getCaptchaInputBottomSheet(modalSheetContext),
-                        // getEmailInputBottomSheet(modalSheetContext)
-                      ];
-                    });
+                openLoginPage(context);
               },
               icon: const Icon(Icons.search))
               : Row(
@@ -91,30 +99,33 @@ class _ShopTopBarState extends State<ShopTopBar> {
                   },
                   icon: const Icon(Icons.refresh),
                 ),
-              GestureDetector(
-                onTap: () async {
-                  await onPressUpgrade(context);
+              IconButton(
+                tooltip: '舰船升级',
+                onPressed: _openingUpgrade ? null : () async {
+                  setState(() => _openingUpgrade = true);
+                  try { await onPressUpgrade(context); }
+                  finally { if (mounted) setState(() => _openingUpgrade = false); }
                 },
-                child: badges.Badge(
+                icon: ExcludeSemantics(child: badges.Badge(
                   showBadge: Provider.of<MainDataModel>(context).upgradeWbNumber > 0,
                   badgeStyle: badges.BadgeStyle(
                     badgeColor: Colors.orange,
                   ),
                   badgeContent: Text(Provider.of<MainDataModel>(context).upgradeWbNumber.toString(), style: TextStyle(color: Colors.white),),
                   child: Icon(Icons.keyboard_double_arrow_up_outlined, size: 30,),
-                ),
+                )),
               ),
               SizedBox(width: 5,),
-              IconButton(onPressed: () async { await onPressCart(context); }, icon: Icon(Icons.shopping_cart_outlined)),
+              IconButton(tooltip: '打开购物车', onPressed: _openingCart ? null : _openCart,
+                icon: _openingCart ? const SizedBox(width: 22, height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.shopping_cart_outlined)),
               IconButton(
-                  onPressed: () {
-                    WoltModalSheet.show<void>(
-                        context: context,
-                        pageListBuilder: (modalSheetContext) {
-                          return [
-                            getShopSearchBottomSheet(context)
-                          ];
-                        });
+                  tooltip: '搜索与筛选',
+                  onPressed: _openingSearch ? null : () async {
+                    setState(() => _openingSearch = true);
+                    try { await showShopSearch(context); }
+                    finally { if (mounted) setState(() => _openingSearch = false); }
                   },
                   icon: const Icon(Icons.search)),
             ],

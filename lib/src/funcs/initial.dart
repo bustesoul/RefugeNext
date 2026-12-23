@@ -1,3 +1,5 @@
+import '../lan/config.dart';
+import '../utils/storage_path.dart';
 import 'package:refuge_next/src/datasource/models/cirno/property.dart';
 import 'package:refuge_next/src/funcs/zip_downloader.dart';
 import 'package:refuge_next/src/repo/hangar_log.dart';
@@ -10,6 +12,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:fast_cached_network_image/fast_cached_network_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../repo/translation.dart';
+import '../repo/game_item_translation.dart';
+import '../repo/game_version_manager.dart';
 import '../network/cirno/cirno_api.dart';
 
 import '../repo/ship_alias.dart';
@@ -25,8 +29,13 @@ Future<void> mustStartup() async {
 
   await initializeDateFormatting('en_US', null);
   await initializeDateFormatting('zh_CN', null);
-  String storageLocation = (await getApplicationDocumentsDirectory()).path;
+  final storageLocation = lanTest
+      ? await StoragePath.getAppDataPath()
+      : (await getApplicationDocumentsDirectory()).path;
   await FastCachedImageConfig.init(subDir: storageLocation, clearCacheAfter: const Duration(days: 15));
+
+  await GameItemTranslationRepo().load();
+  await GameVersionManager().load();
 
   await authStartup();
   await userInit();
@@ -60,10 +69,14 @@ Future<void> userInit() async {
 
   final rsiApiClient = RsiApiClient();
 
-  if (device != null) {
-    rsiApiClient.setRSIDevice(device: device);
+  final restoredDevice = user.rsiDevice.isNotEmpty ? user.rsiDevice : (device ?? '');
+  await rsiApiClient.session.reset(handle: user.handle,
+      token: user.rsiToken, device: restoredDevice);
+  if (user.rsiDevice.isEmpty && restoredDevice.isNotEmpty) {
+    await userRepo.updateSession(handle: user.handle, token: user.rsiToken,
+        device: restoredDevice);
   }
-  rsiApiClient.setRSIToken(token: user.rsiToken);
+
 }
 
 
@@ -112,15 +125,21 @@ Future<void> setVip() async {
 Future<void> startup() async {
   final rsiApiClient = RsiApiClient();
   final cirnoAuth = await CirnoAuth.getInstance();
+  final rsiStartup = () async {
+    try {
+      await rsiApiClient.refreshCsrfToken();
+      await setCurrency();
+    } catch (e) {
+      print('Error during RSI startup: $e');
+    }
+  }();
   try {
-    await rsiApiClient.refreshCsrfToken();
     await cirnoAuth.initialize();
 
     await updateShipAlias(cirnoAuth.property!);
     await updateTranslation(cirnoAuth.property!);
     await updateShipInfo(cirnoAuth.property!);
 
-    await setCurrency();
     await setVip();
 
 
@@ -134,5 +153,6 @@ Future<void> startup() async {
   } catch (e) {
     print('Error during startup: $e');
   }
+  await rsiStartup;
 
 }

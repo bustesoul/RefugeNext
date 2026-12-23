@@ -1,30 +1,31 @@
-import 'package:babstrap_settings_screen/src/babs_component_settings_item.dart';
 import 'package:babstrap_settings_screen/src/settings_screen_utils.dart';
 import 'package:flutter/material.dart';
 
-/// This component group the Settings items (BabsComponentSettingsItem)
-/// All one BabsComponentSettingsGroup have a title and the developper can improve the design.
+/// Groups settings items, switches and custom form rows under an optional title.
 class SettingsGroup extends StatelessWidget {
   final String? settingsGroupTitle;
   final TextStyle? settingsGroupTitleStyle;
-  final List<SettingsItem> items;
+  final List<Widget> items;
   final EdgeInsets? margin;
   final Color? backgroundColor;
   // Icons size
   final double? iconItemSize;
 
-  SettingsGroup(
-      {this.settingsGroupTitle,
+  const SettingsGroup(
+      {Key? key,
+      this.settingsGroupTitle,
       this.settingsGroupTitleStyle,
       required this.items,
       this.backgroundColor,
       this.margin,
-      this.iconItemSize = 25});
+      this.iconItemSize = 25})
+      : super(key: key);
 
   @override
   Widget build(BuildContext context) {
-    if (this.iconItemSize != null)
+    if (iconItemSize != null) {
       SettingsScreenUtils.settingsGroupIconSize = iconItemSize;
+    }
 
     return Container(
       margin: margin ?? EdgeInsets.only(bottom: 20),
@@ -44,11 +45,10 @@ class SettingsGroup extends StatelessWidget {
                 )
               : Container(),
           // The SettingsGroup sections
-          Container(
-            decoration: BoxDecoration(
-              color: backgroundColor ?? Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(15),
-            ),
+          Material(
+            color: backgroundColor ?? Theme.of(context).cardColor,
+            borderRadius: BorderRadius.circular(15),
+            clipBehavior: Clip.antiAlias,
             child: ListView.separated(
               separatorBuilder: (context, index) {
                 return Divider();

@@ -34,6 +34,21 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MINOR=${FLUTT
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_PATCH=${FLUTTER_VERSION_PATCH}")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTTER_VERSION_BUILD}")
 
+# Match --dart-define=REFUGE_LAN_TEST=true so path_provider and preferences
+# use a separate product directory for the LAN build.
+include("${FLUTTER_MANAGED_DIR}/ephemeral/generated_config.cmake")
+if("${FLUTTER_TOOL_ENVIRONMENT}" MATCHES "UkVGVUdFX0xBTl9URVNUPXRydWU=")
+  set(REFUGE_LAN_TEST ON)
+  target_compile_definitions(${BINARY_NAME} PRIVATE REFUGE_LAN_TEST)
+endif()
+# REFUGE_GAME_DASHBOARD=true enables the bridge without changing ProductName.
+if(REFUGE_LAN_TEST OR "${FLUTTER_TOOL_ENVIRONMENT}" MATCHES "UkVGVUdFX0dBTUVfREFTSEJPQVJEPXRydWU=")
+  set(REFUGE_GAME_DASHBOARD ON PARENT_SCOPE)
+  target_sources(${BINARY_NAME} PRIVATE "game_process.cpp")
+  target_link_libraries(${BINARY_NAME} PRIVATE iphlpapi ws2_32)
+  target_compile_definitions(${BINARY_NAME} PRIVATE REFUGE_GAME_DASHBOARD)
+endif()
+
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 

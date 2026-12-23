@@ -1,3 +1,5 @@
+import '../../services/update/app_update_controller.dart';
+import '../update/app_update_sheet.dart';
 import 'dart:io';
 
 import 'package:flex_color_scheme/flex_color_scheme.dart';
@@ -13,6 +15,7 @@ import 'package:refuge_next/src/funcs/toast.dart';
 import 'package:refuge_next/src/network/cirno/cirno_api.dart';
 import 'package:wolt_modal_sheet/wolt_modal_sheet.dart';
 import './theme_settings/color_pick_bottomsheet.dart';
+import './theme_settings/theme_mode_sheet.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
@@ -36,12 +39,45 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
 
+  @override
+  void dispose() {
+    if (AppUpdateController.supported) AppUpdateController.instance.removeListener(_updateChanged);
+    super.dispose();
+  }
+
+  void _updateChanged() {
+    if (mounted) setState(() {});
+  }
+
   String version = "loading...";
   DateTime? _lastTapTime;
   int _tapCount = 0;
   AccountInfoResponse? _refugeAccountInfo;
   bool _isLoadingRefugeAccount = true;
   bool _isRefreshing = false;
+
+  Future<void> _selectThemeMode() async {
+    final model = context.read<MainDataModel>();
+    if (!model.isVIP) {
+      showVipAlert(context: context);
+      return;
+    }
+    final mode = await showModalBottomSheet<ThemeMode>(
+      context: context,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 600),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => ThemeModeSheet(selectedMode: model.themeMode),
+    );
+    if (!mounted || mode == null) return;
+    if (!model.isVIP) {
+      showVipAlert(context: context);
+      return;
+    }
+    await model.setThemeMode(mode);
+  }
 
   void getVersion() async {
     PackageInfo packageInfo = await PackageInfo.fromPlatform();
@@ -316,6 +352,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    if (AppUpdateController.supported) AppUpdateController.instance.addListener(_updateChanged);
     getVersion();
     _loadRefugeAccountInfo();
   }
@@ -385,7 +422,25 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ),
                   SettingsItem(
-                    onTap: () {},
+                    onTap: () {
+                      final model = context.read<MainDataModel>();
+                      model.setPreferHangarShipImage(!model.preferHangarShipImage);
+                    },
+                    icons: Icons.image_outlined,
+                    iconStyle: IconStyle(
+                      iconsColor: Colors.white,
+                      withBackground: true,
+                      backgroundColor: Colors.teal,
+                    ),
+                    title: '优先显示舰船图片',
+                    subtitle: '使用包内舰船作为封面',
+                    trailing: Switch.adaptive(
+                      value: context.watch<MainDataModel>().preferHangarShipImage,
+                      onChanged: context.read<MainDataModel>().setPreferHangarShipImage,
+                    ),
+                  ),
+                  SettingsItem(
+                    onTap: _selectThemeMode,
                     icons: Icons.dark_mode_rounded,
                     iconStyle: IconStyle(
                       iconsColor: Colors.white,
@@ -393,18 +448,10 @@ class _SettingsPageState extends State<SettingsPage> {
                       backgroundColor: Colors.red,
                     ),
                     title: '夜间模式',
-                    subtitle: Provider.of<MainDataModel>(context).isVIP ? "自动切换" : "缺少有效的避难所Premium",
-                    trailing: Switch.adaptive(
-                      value: Provider.of<MainDataModel>(context).isDarkMode,
-                      onChanged: (value) {
-                        if (!Provider.of<MainDataModel>(context, listen: false).isVIP) {
-                          showVipAlert(context: context);
-                          return;
-                        }
-                        Provider.of<MainDataModel>(context, listen: false)
-                            .toggleDarkMode();
-                      },
-                    ),
+                    subtitle: Provider.of<MainDataModel>(context).isVIP
+                        ? themeModeLabel(Provider.of<MainDataModel>(context).themeMode)
+                        : "缺少有效的避难所Premium",
+                    trailing: const Icon(Icons.chevron_right_rounded),
                   ),
                   SettingsItem(
                     onTap: () {},
@@ -711,11 +758,17 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   SettingsItem(
                     onTap: () {
-                      launchUrl(Uri.parse("https://github.com/summerkirakira/RefugeNext/releases"), mode: LaunchMode.externalApplication);
+                      if (AppUpdateController.supported) {
+                        showAppUpdateSheet(context);
+                      } else {
+                        launchUrl(Uri.parse("https://github.com/summerkirakira/RefugeNext/releases"), mode: LaunchMode.externalApplication);
+                      }
                     },
                     icons: Icons.download_outlined,
-                    title: "最新版本",
-                    subtitle: "https://github.com/summerkirakira/RefugeNext/releases",
+                    title: AppUpdateController.supported ? "检查更新" : "最新版本",
+                    subtitle: AppUpdateController.supported
+                        ? updateSettingsSubtitle(AppUpdateController.instance)
+                        : "https://github.com/summerkirakira/RefugeNext/releases",
                   ),
                   SettingsItem(
                     onTap: () {

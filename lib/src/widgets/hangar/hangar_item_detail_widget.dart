@@ -1,9 +1,11 @@
 import 'package:flutter/cupertino.dart';
 import 'package:provider/provider.dart';
 import 'package:refuge_next/src/network/cirno/property/property.dart';
+import 'package:refuge_next/src/repo/game_vehicle.dart';
 import 'package:refuge_next/src/repo/ship_alias.dart';
 import 'package:refuge_next/src/repo/ship_info.dart';
 import 'package:refuge_next/src/repo/translation.dart';
+import 'package:refuge_next/src/widgets/ship_info_neo/vehicle_detail_page.dart';
 import 'package:refuge_next/src/widgets/hangar/hangar_log/hangar_log_bottomsheet.dart';
 import 'package:refuge_next/src/widgets/webview/rsi_webpage.dart';
 import '../../datasource/data_model.dart';
@@ -17,6 +19,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../funcs/images.dart';
 import '../ship_info/ship_full_page.dart';
 import 'ccu_optimizor/hangar_util.dart';
+import 'hangar_cover_image.dart';
 
 
 String priceString(int price) {
@@ -28,13 +31,30 @@ String priceString(int price) {
 }
 
 Future<void> jumpToShipInfoPage(BuildContext context, ShipAlias ship) async {
-  ShipInfoRepo shipInfoRepo = ShipInfoRepo();
+  // 优先:用 ShipAlias.uuid 在本地 GameVehicle 数据中查到对应载具,
+  // 跳转新版载具详情页。
+  final uuid = ship.uuid;
+  if (uuid != null && uuid.isNotEmpty) {
+    final vehicle = await GameVehicleRepo().getByUuid(uuid);
+    if (vehicle != null) {
+      if (!context.mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) =>
+              VehicleDetailPage(initialVehicle: vehicle, allowSwitch: false),
+        ),
+      );
+      return;
+    }
+  }
 
-  final shipInfo = await shipInfoRepo.getShipByAliasId(ship.id);
-
+  // fallback:本地无该载具数据 / ShipAlias 无 uuid 时,走原有 ShipFullPage 流程。
+  final shipInfo = await ShipInfoRepo().getShipByAliasId(ship.id);
   if (shipInfo == null) {
     return;
   }
+  if (!context.mounted) return;
   Provider.of<MainDataModel>(context, listen: false).setCurrentShipInfo(shipInfo);
   Navigator.push(
     context,
@@ -461,7 +481,7 @@ Widget getActionIconList({ required BuildContext context, required HangarItem ha
           children: [
             GestureDetector(
               onTap: () {
-                final hangarLogPage = getHangarLogBottomSheet(context, hangarItem.id);
+                final hangarLogPage = getHangarLogBottomSheet(context, item: hangarItem);
                 WoltModalSheet.of(context).addPage(hangarLogPage);
                 lastPage += 1;
                 WoltModalSheet.of(context).showAtIndex(lastPage);
@@ -548,19 +568,16 @@ Widget getMainPage(ScreenshotController controller, BuildContext context, Hangar
               Container(
                 height: 120,
                 width: 120,
-                child: CachedNetworkImage(
-                    imageUrl: hangarItem.image,
-                    placeholder: (context, url) => LoadingAnimationWidget.threeArchedCircle(color: Theme.of(context).indicatorColor, size: 60),
-                    errorWidget: (context, url, error) => Icon(Icons.error),
-                    imageBuilder: (context, imageProvider) => Container(
-                      decoration: BoxDecoration(
-                          image: DecorationImage(
-                            image: imageProvider,
-                            fit: BoxFit.cover,
-                          ),
-                          borderRadius: const BorderRadius.all(Radius.circular(10))
-                      ),
-                    )
+                child: Selector<MainDataModel, bool>(
+                  selector: (_, model) => model.preferHangarShipImage,
+                  builder: (_, preferShipImage, __) => HangarCoverImage(
+                    item: hangarItem,
+                    preferShipImage: preferShipImage,
+                    width: 120,
+                    height: 120,
+                    loadingSize: 60,
+                    borderRadius: const BorderRadius.all(Radius.circular(10)),
+                  ),
                 ),
               ),
               const SizedBox(width: 10),

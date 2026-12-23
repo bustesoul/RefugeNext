@@ -35,6 +35,10 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Setup NuGet for WebView2
+        if: matrix.os == 'windows-latest'
+        uses: NuGet/setup-nuget@v2
+
       - name: Build Windows
         if: matrix.os == 'windows-latest'
         run: |

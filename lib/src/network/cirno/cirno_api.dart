@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:refuge_next/src/datasource/models/cirno/promote_property.dart';
 import '../../datasource/models/cirno/upgrade_path.dart';
 import '../../datasource/models/cirno/upgrade_response.dart';
+import '../../datasource/models/ccu_plan.dart';
 import 'property/property.dart';
 import 'dart:convert';
 import 'package:refuge_next/src/funcs/cirno_auth.dart';
@@ -19,7 +20,7 @@ class CirnoApiClient {
   static final CirnoApiClient _instance = CirnoApiClient._internal();
   late final Dio _dio;
   final String baseUrl = "https://biaoju.site:6188/";
-
+  // final String baseUrl = "http://localhost:8088/";
 
   CirnoApiClient._internal() {
     _dio = Dio();
@@ -68,6 +69,36 @@ class CirnoApiClient {
     return response;
   }
 
+  /// 通用 GET（复用拦截器：cirno-token / JWT 自动注入）。
+  /// [baseUrlOverride] 用于指向本地/其它服务器，不传则用默认生产 baseUrl。
+  Future<Response> basicGet({required String endpoint, String? baseUrlOverride}) async {
+    return _dio.get("${baseUrlOverride ?? baseUrl}$endpoint");
+  }
+
+  /// SSE 原始流请求（复用本类的拦截器：cirno-token / JWT 自动注入）。
+  /// 返回完整 Response（含 statusCode / headers / data 流），由调用方**先判状态码**：
+  /// 非 2xx 是流前 HTTP 错误（body 为 {"detail":...}，见契约 §2.1），不要按 SSE 解析。
+  /// [baseUrlOverride] 用于测试时指向本地/其它服务器（如 http://localhost:8080/），
+  /// 不传则用默认的生产 baseUrl。
+  Future<Response<ResponseBody>> postSse({
+    required String endpoint,
+    required Map<String, dynamic> data,
+    CancelToken? cancelToken,
+    String? baseUrlOverride,
+  }) async {
+    return _dio.post<ResponseBody>(
+      "${baseUrlOverride ?? baseUrl}$endpoint",
+      data: data,
+      cancelToken: cancelToken,
+      options: Options(
+        responseType: ResponseType.stream,
+        headers: {"Accept": "text/event-stream"},
+        // 非 2xx 不抛异常：交给调用方解析 detail/Retry-After 做分类处理（契约 §2.1）。
+        validateStatus: (_) => true,
+      ),
+    );
+  }
+
   Future<Response> basicPostList({required String endpoint, required List<String> data}) async {
     final response = await _dio.post("$baseUrl$endpoint", data: jsonEncode(data), options: Options());
     return response;
@@ -79,8 +110,15 @@ class CirnoApiClient {
       'androidVersion': androidVersion,
       'systemModel': systemModel,
     };
-    final response = await basicPost(endpoint: 'v2/version', data: data);
-    return RefugeVersionProperty.fromJson(response.data);
+    final cancel = CancelToken();
+    try {
+      final response = await _dio.post('${baseUrl}v2/version', data: data,
+          cancelToken: cancel).timeout(const Duration(seconds: 15));
+      return RefugeVersionProperty.fromJson(response.data);
+    } on TimeoutException {
+      cancel.cancel('Version check timed out');
+      rethrow;
+    }
   }
 
 
@@ -98,6 +136,36 @@ class CirnoApiClient {
     final data = config.toJson();
     final response = await basicPost(endpoint: 'v2/upgrade/path', data: data);
     return ShipUpgradeResponse.fromJson(response.data);
+  }
+
+  Future<CcuPlanResult> getCcuPlansV3(Map<String, dynamic> payload, CancelToken cancelToken) async {
+    const localUrl = String.fromEnvironment('REFUGE_CCU_LOCAL_URL');
+    var endpoint = '${baseUrl}v3/upgrade/path';
+    var client = _dio;
+    if (kDebugMode && localUrl.isNotEmpty) {
+      final uri = Uri.parse(localUrl);
+      if (uri.scheme != 'http' ||
+          !['127.0.0.1', 'localhost', '::1'].contains(uri.host) ||
+          uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment) {
+        throw StateError('本地 CCU 服务必须使用回环地址');
+      }
+      endpoint = uri.resolve('/v3/upgrade/path').toString();
+      // 本地规划器无需账户认证；不向开发服务发送设备或账户令牌。
+      client = Dio();
+    }
+    final Response response;
+    try {
+      response = await client.post(endpoint,
+      data: payload, cancelToken: cancelToken,
+      options: Options(sendTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 30)));
+    } finally {
+      if (!identical(client, _dio)) client.close();
+    }
+    if (response.data is! Map || response.data['status'] is! String) {
+      throw StateError('服务端未返回新版 CCU 规划结果，请更新服务端后重试');
+    }
+    return CcuPlanResult.fromJson(Map<String, dynamic>.from(response.data as Map));
   }
 
   Future<void> uploadNotTranslatedTexts(List<String> texts) async {
