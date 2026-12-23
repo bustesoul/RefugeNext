@@ -8,23 +8,25 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, xcode-27]
         include:
           - os: windows-latest
             output_path: build/windows/x64/runner/refuge-windows.zip
             asset_name: refuge-windows.zip
-          - os: macos-latest
+          - os: xcode-27
             output_path: build/ios/ipa/refuge-ios-unsigned.ipa
             asset_name: refuge-ios-unsigned.ipa
 
     steps:
       - uses: actions/checkout@v4
 
+      # xcode-27 is the only hosted image carrying Xcode 27.2 (iOS SDK 27.2);
+      # macos-latest stops at Xcode 26.6. Its default is 27.1, so select 27.2.
       - name: Setup Xcode
-        if: matrix.os == 'macos-latest'
+        if: matrix.os == 'xcode-27'
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: 'latest-stable'
+          xcode-version: '27.2'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -48,7 +50,7 @@ jobs:
 
 
       - name: Build iOS (Unsigned IPA)
-        if: matrix.os == 'macos-latest'
+        if: matrix.os == 'xcode-27'
         run: |
           flutter build ipa --release --no-codesign
 
@@ -64,6 +66,18 @@ jobs:
             )
             rm -rf build/ios/ipa/Payload
           fi
+
+      # Xcode stamps the SDK it linked against into Info.plist, so this proves
+      # which SDK the IPA was really built with.
+      - name: Verify iOS SDK
+        if: matrix.os == 'xcode-27'
+        run: |
+          echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+          echo "Selected iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version) ($(xcrun --sdk iphoneos --show-sdk-path))"
+          unzip -p build/ios/ipa/refuge-ios-unsigned.ipa Payload/Runner.app/Info.plist > "$RUNNER_TEMP/Info.plist"
+          sdk=$(plutil -extract DTSDKName raw "$RUNNER_TEMP/Info.plist")
+          echo "IPA built with DTSDKName=$sdk DTXcode=$(plutil -extract DTXcode raw "$RUNNER_TEMP/Info.plist") MinimumOSVersion=$(plutil -extract MinimumOSVersion raw "$RUNNER_TEMP/Info.plist")"
+          test "$sdk" = "iphoneos27.2"
 
       - name: Upload Release Asset
         uses: actions/upload-artifact@v4

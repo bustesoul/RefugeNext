@@ -31,7 +31,7 @@ jobs:
           - os: windows-latest
             artifact: windows
             output_path: build/desktop-dist/refuge-windows.zip
-          - os: macos-latest
+          - os: xcode-27
             artifact: ios
             output_path: build/ios/ipa/refuge-ios-unsigned.ipa
 
@@ -47,11 +47,12 @@ jobs:
           test "$RELEASE_TAG" = "v$version"
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
 
+      # Keep in sync with ci.yml: xcode-27 ships Xcode 27.2 (iOS SDK 27.2).
       - name: Setup Xcode
         if: matrix.artifact == 'ios'
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: 'latest-stable'
+          xcode-version: '27.2'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -99,6 +100,10 @@ jobs:
         run: |
           test -s build/ios/ipa/refuge-ios-unsigned.ipa
           unzip -Z1 build/ios/ipa/refuge-ios-unsigned.ipa | grep -qx 'Payload/Runner.app/Info.plist'
+          unzip -p build/ios/ipa/refuge-ios-unsigned.ipa Payload/Runner.app/Info.plist > "$RUNNER_TEMP/Info.plist"
+          sdk=$(plutil -extract DTSDKName raw "$RUNNER_TEMP/Info.plist")
+          echo "IPA built with DTSDKName=$sdk"
+          test "$sdk" = "iphoneos27.2"
 
       - name: Upload verified package
         uses: actions/upload-artifact@v4
